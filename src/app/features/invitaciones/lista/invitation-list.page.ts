@@ -37,6 +37,7 @@ import {
   SegmentCustomEvent,
   SelectCustomEvent,
   ViewWillEnter,
+  ViewWillLeave,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import {
@@ -136,7 +137,7 @@ function formatInvitationSummary(guests: readonly GuestRow[]): string {
     StatusBadgeComponent,
   ],
 })
-export class InvitationListPage implements ViewWillEnter {
+export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
   private readonly auth = inject(AuthService);
   private readonly eventContext = inject(EventContextService);
   private readonly invitationsRepository = inject(InvitationsRepository);
@@ -173,6 +174,8 @@ export class InvitationListPage implements ViewWillEnter {
   private stopRealtime: (() => void) | null = null;
   private watchedEventId: string | null = null;
   private hasLoadedOnce = false;
+  readonly now = signal<Date>(new Date());
+  private nowTimer: ReturnType<typeof setInterval> | null = null;
 
   readonly defaultBackHref = computed(() => `/eventos/${this.id()}/panel`);
 
@@ -298,7 +301,7 @@ export class InvitationListPage implements ViewWillEnter {
     const currentEvent = this.eventContext.event();
     return (
       currentEvent !== null &&
-      reminderWindowOpen(currentEvent.starts_at) &&
+      reminderWindowOpen(currentEvent.starts_at, this.now()) &&
       this.pendingReminderCount() > 0
     );
   });
@@ -310,6 +313,10 @@ export class InvitationListPage implements ViewWillEnter {
       checkmarkCircle,
       'chevron-back-outline': chevronBackOutline,
       'chevron-forward-outline': chevronForwardOutline,
+    });
+
+    this.destroyRef.onDestroy(() => {
+      this.stopNowTimer();
     });
 
     effect(() => {
@@ -325,7 +332,12 @@ export class InvitationListPage implements ViewWillEnter {
   }
 
   ionViewWillEnter(): void {
+    this.startNowTimer();
     void this.initializePage();
+  }
+
+  ionViewWillLeave(): void {
+    this.stopNowTimer();
   }
 
   async retryLoad(): Promise<void> {
@@ -456,6 +468,21 @@ export class InvitationListPage implements ViewWillEnter {
     const { role } = await modal.onDidDismiss();
     if (role === 'saved') {
       await this.reloadInvitations();
+    }
+  }
+
+  private startNowTimer(): void {
+    this.stopNowTimer();
+    this.now.set(new Date());
+    this.nowTimer = setInterval(() => {
+      this.now.set(new Date());
+    }, 60_000);
+  }
+
+  private stopNowTimer(): void {
+    if (this.nowTimer !== null) {
+      clearInterval(this.nowTimer);
+      this.nowTimer = null;
     }
   }
 
