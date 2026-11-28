@@ -41,6 +41,7 @@ export class InvitationsRepository {
       created_at: row.created_at,
       updated_at: row.updated_at,
       whatsapp_sent_at: row.whatsapp_sent_at,
+      reminder_sent_at: row.reminder_sent_at,
       guests: sortGuests(row.guests ?? []),
     }));
 
@@ -72,6 +73,7 @@ export class InvitationsRepository {
       created_at: data.created_at,
       updated_at: data.updated_at,
       whatsapp_sent_at: data.whatsapp_sent_at,
+      reminder_sent_at: data.reminder_sent_at,
       guests: sortGuests(data.guests ?? []),
     };
   }
@@ -161,29 +163,62 @@ export class InvitationsRepository {
   }
 
   async markWhatsAppSent(invitationId: string): Promise<void> {
+    await this.markSentTimestamp(invitationId, 'whatsapp_sent_at');
+  }
+
+  async clearWhatsAppSent(invitationId: string): Promise<void> {
+    await this.clearSentTimestamp(invitationId, 'whatsapp_sent_at');
+  }
+
+  async markReminderSent(invitationId: string): Promise<void> {
+    await this.markSentTimestamp(invitationId, 'reminder_sent_at');
+  }
+
+  async clearReminderSent(invitationId: string): Promise<void> {
+    await this.clearSentTimestamp(invitationId, 'reminder_sent_at');
+  }
+
+  guestLink(code: string): string {
+    return guestInvitationUrl(code);
+  }
+
+  private async markSentTimestamp(
+    invitationId: string,
+    column: 'whatsapp_sent_at' | 'reminder_sent_at',
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    const patch =
+      column === 'whatsapp_sent_at'
+        ? { whatsapp_sent_at: now }
+        : { reminder_sent_at: now };
+
     const { error } = await this.supabase.client
       .from('invitations')
-      .update({ whatsapp_sent_at: new Date().toISOString() })
+      .update(patch)
       .eq('id', invitationId)
-      .is('whatsapp_sent_at', null);
+      .is(column, null);
 
     if (error) {
       throw toUserError(error);
     }
   }
 
-  async clearWhatsAppSent(invitationId: string): Promise<void> {
+  private async clearSentTimestamp(
+    invitationId: string,
+    column: 'whatsapp_sent_at' | 'reminder_sent_at',
+  ): Promise<void> {
+    const patch =
+      column === 'whatsapp_sent_at'
+        ? { whatsapp_sent_at: null }
+        : { reminder_sent_at: null };
+
     const { error } = await this.supabase.client
       .from('invitations')
-      .update({ whatsapp_sent_at: null })
+      .update(patch)
       .eq('id', invitationId);
 
     if (error) {
       throw toUserError(error);
     }
-  }
-
-  guestLink(code: string): string {
-    return guestInvitationUrl(code);
   }
 }

@@ -2,12 +2,12 @@
   <ion-toolbar>
     <ion-buttons slot="start">
       <ion-back-button
-        [defaultHref]="'/eventos/' + id() + '/invitaciones'"
+        [defaultHref]="strategy().backHref"
         text=""
-        aria-label="Volver a las invitaciones"
+        [attr.aria-label]="strategy().backAriaLabel"
       ></ion-back-button>
     </ion-buttons>
-    <ion-title>Enviar invitaciones</ion-title>
+    <ion-title>{{ strategy().title }}</ion-title>
   </ion-toolbar>
 </ion-header>
 
@@ -24,7 +24,7 @@
     />
   } @else {
     <div class="send-container">
-      @if (hasBatches()) {
+      @if (strategy().showBatches) {
         <div class="batch-filter">
           <span class="text-label batch-filter__label" id="send-batch-label">Tanda</span>
           <ion-select
@@ -44,7 +44,7 @@
         </div>
       }
 
-      <p class="text-label progress-label">{{ sentCount() }} de {{ withPhone().length }} enviadas</p>
+      <p class="text-label progress-label">{{ progressLabel() }}</p>
       <ion-progress-bar [value]="progress()" color="primary"></ion-progress-bar>
 
       @if (lastOpened(); as last) {
@@ -69,17 +69,17 @@
         @if (failed.id === current()?.id) {
           <div class="mark-failed" role="alert">
             <ion-icon name="alert-circle-outline" aria-hidden="true"></ion-icon>
-            <span class="text-body mark-failed__text">Se abrió el chat, pero no pudimos marcarla como enviada.</span>
+            <span class="text-body mark-failed__text">{{ strategy().markFailedText }}</span>
             <ion-button class="mark-failed__retry" fill="outline" size="small" (click)="retryMark()" [disabled]="retryingMark()">
               @if (retryingMark()) { <ion-spinner name="crescent" slot="start"></ion-spinner> }
-              Marcar como enviada
+              {{ strategy().retryButtonLabel }}
             </ion-button>
           </div>
         }
       }
 
       @if (current(); as c) {
-        <p class="text-body tip-text">Toca Abrir WhatsApp, envía el mensaje y vuelve a la app para seguir con la siguiente.</p>
+        <p class="text-body tip-text">{{ strategy().tipText }}</p>
         <ion-card class="next-card">
           <ion-card-content>
             <p class="text-label next-label">Siguiente</p>
@@ -93,10 +93,8 @@
             }
           </ion-card-content>
         </ion-card>
-      } @else if (withPhone().length > 0) {
-        <app-empty-state message="Ya se enviaron todas las invitaciones que tienen teléfono." />
       } @else {
-        <app-empty-state message="Ninguna invitación tiene teléfono todavía." />
+        <app-empty-state [message]="emptyStateMessage()" />
       }
 
       @if (withoutPhoneCount() > 0) {

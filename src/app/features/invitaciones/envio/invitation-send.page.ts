@@ -30,14 +30,48 @@ import { addIcons } from 'ionicons';
 import { alertCircleOutline, checkmarkCircle, logoWhatsapp } from 'ionicons/icons';
 import {
   EventContextService,
+  EventRow,
   InvitationWithGuests,
   InvitationsRepository,
   RealtimeService,
   formatPhone,
+  isConfirmedInvitation,
+  isReminderRecipient,
   latestBatchId,
 } from '../../../core';
 import { EmptyStateComponent } from '../../../shared';
 import { InvitationActionsService } from '../invitation-actions.service';
+
+export type InvitationSendMode = 'invitation' | 'reminder';
+
+type SentTimestampField = 'whatsapp_sent_at' | 'reminder_sent_at';
+
+interface SendModeStrategy {
+  title: string;
+  backHref: string;
+  backAriaLabel: string;
+  showBatches: boolean;
+  sentField: SentTimestampField;
+  selectPool: (all: InvitationWithGuests[]) => InvitationWithGuests[];
+  isRecipient: (invitation: InvitationWithGuests) => boolean;
+  progressLabel: (sent: number, total: number) => string;
+  tipText: string;
+  markFailedText: string;
+  retryButtonLabel: string;
+  emptyStateMessage: (
+    pool: InvitationWithGuests[],
+    recipients: InvitationWithGuests[],
+  ) => string;
+  noPhoneNote: (count: number) => string;
+  previewMessage: (invitation: InvitationWithGuests, event: EventRow) => string;
+  share: (
+    invitation: InvitationWithGuests,
+    event: EventRow,
+    options: { notifyMarkFailure?: boolean; toastAnchor?: string },
+  ) => Promise<{ opened: boolean; marked: boolean }>;
+  mark: (invitationId: string) => Promise<boolean>;
+  clear: (invitationId: string) => Promise<void>;
+}
 
 @Component({
   selector: 'app-invitation-send',
@@ -72,6 +106,7 @@ export class InvitationSendPage implements ViewWillEnter {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly id = input.required<string>();
+  readonly mode = input<InvitationSendMode>('invitation');
 
   readonly invitations = signal<InvitationWithGuests[]>([]);
   readonly loading = signal<boolean>(true);
@@ -121,20 +156,99 @@ export class InvitationSendPage implements ViewWillEnter {
     return all.filter((inv) => inv.batch_id === selected);
   });
 
-  readonly withPhone = computed<InvitationWithGuests[]>(() =>
-    this.filteredInvitations().filter((inv) => inv.phone !== null && inv.phone !== ''),
+  readonly strategy = computed<SendModeStrategy>(() => {
+    const eventId = this.id();
+    if (this.mode() === 'reminder') {
+      return {
+        title: 'Enviar recordatorios',
+        backHref: `/eventos/${eventId}/panel`,
+        backAriaLabel: 'Volver al panel',
+        showBatches: false,
+        sentField: 'reminder_sent_at',
+        selectPool: (all) => all.filter((inv) => isConfirmedInvitation(inv)),
+        isRecipient: (inv) => isReminderRecipient(inv),
+        progressLabel: (sent, total) => `${sent} de ${total} enviados`,
+        tipText:
+          'Toca Abrir WhatsApp, envía el recordatorio y vuelve a la app para seguir con la siguiente.',
+        markFailedText:
+          'Se abrió el chat, pero no pudimos marcar el recordatorio como enviado.',
+        retryButtonLabel: 'Marcar como enviado',
+        emptyStateMessage: (pool, recipients) => {
+          if (pool.length === 0) {
+            return 'Todavía nadie ha confirmado su asistencia.';
+          }
+          if (recipients.length === 0) {
+            return 'Ninguna familia que confirmó tiene teléfono.';
+          }
+          return 'Ya se enviaron todos los recordatorios.';
+        },
+        noPhoneNote: (count) =>
+          count === 1
+            ? '1 familia que confirmó no tiene teléfono. Avísale por otro medio.'
+            : `${count} familias que confirmaron no tienen teléfono. Avísales por otro medio.`,
+        previewMessage: (inv, event) =>
+          this.invitationActions.reminderMessage(inv, event),
+        share: (inv, event, options) =>
+          this.invitationActions.shareReminder(inv, event, options),
+        mark: (invitationId) =>
+          this.invitationActions.markReminderSent(invitationId),
+        clear: (invitationId) =>
+          this.invitationsRepository.clearReminderSent(invitationId),
+      };
+    }
+
+    return {
+      title: 'Enviar invitaciones',
+      backHref: `/eventos/${eventId}/invitaciones`,
+      backAriaLabel: 'Volver a las invitaciones',
+      showBatches: this.hasBatches(),
+      sentField: 'whatsapp_sent_at',
+      selectPool: () => this.filteredInvitations(),
+      isRecipient: (inv) => inv.phone !== null && inv.phone !== '',
+      progressLabel: (sent, total) => `${sent} de ${total} enviadas`,
+      tipText:
+        'Toca Abrir WhatsApp, envía el mensaje y vuelve a la app para seguir con la siguiente.',
+      markFailedText: 'Se abrió el chat, pero no pudimos marcarla como enviada.',
+      retryButtonLabel: 'Marcar como enviada',
+      emptyStateMessage: (_pool, recipients) =>
+        recipients.length > 0
+          ? 'Ya se enviaron todas las invitaciones que tienen teléfono.'
+          : 'Ninguna invitación tiene teléfono todavía.',
+      noPhoneNote: (count) =>
+        count === 1
+          ? '1 invitación no tiene teléfono. Compártela desde su detalle.'
+          : `${count} invitaciones no tienen teléfono. Compártelas desde su detalle.`,
+      previewMessage: (inv, event) =>
+        this.invitationActions.whatsAppMessage(inv, event),
+      share: (inv, event, options) =>
+        this.invitationActions.shareWhatsApp(inv, event, options),
+      mark: (invitationId) => this.invitationActions.markSent(invitationId),
+      clear: (invitationId) =>
+        this.invitationsRepository.clearWhatsAppSent(invitationId),
+    };
+  });
+
+  readonly pool = computed<InvitationWithGuests[]>(() =>
+    this.strategy().selectPool(this.invitations()),
   );
+
+  readonly withPhone = computed<InvitationWithGuests[]>(() => {
+    const active = this.strategy();
+    return this.pool().filter((inv) => active.isRecipient(inv));
+  });
 
   readonly withoutPhoneCount = computed<number>(
-    () => this.filteredInvitations().length - this.withPhone().length,
+    () => this.pool().length - this.withPhone().length,
   );
 
-  readonly sentCount = computed<number>(
-    () => this.withPhone().filter((inv) => inv.whatsapp_sent_at !== null).length,
-  );
+  readonly sentCount = computed<number>(() => {
+    const field = this.strategy().sentField;
+    return this.withPhone().filter((inv) => inv[field] !== null).length;
+  });
 
   readonly queue = computed<InvitationWithGuests[]>(() => {
-    const unsent = this.withPhone().filter((inv) => inv.whatsapp_sent_at === null);
+    const field = this.strategy().sentField;
+    const unsent = this.withPhone().filter((inv) => inv[field] === null);
     const skipped = this.skippedIds();
     const unskipped = unsent.filter((inv) => !skipped.has(inv.id));
     const movedToEnd = unsent.filter((inv) => skipped.has(inv.id));
@@ -150,22 +264,26 @@ export class InvitationSendPage implements ViewWillEnter {
     return total > 0 ? this.sentCount() / total : 0;
   });
 
+  readonly progressLabel = computed<string>(() =>
+    this.strategy().progressLabel(this.sentCount(), this.withPhone().length),
+  );
+
+  readonly emptyStateMessage = computed<string>(() =>
+    this.strategy().emptyStateMessage(this.pool(), this.withPhone()),
+  );
+
   readonly previewText = computed<string>(() => {
     const currentInv = this.current();
     const currentEvent = this.eventContext.event();
     if (currentInv && currentEvent) {
-      return this.invitationActions.whatsAppMessage(currentInv, currentEvent);
+      return this.strategy().previewMessage(currentInv, currentEvent);
     }
     return '';
   });
 
-  readonly noPhoneLabel = computed<string>(() => {
-    const count = this.withoutPhoneCount();
-    if (count === 1) {
-      return '1 invitación no tiene teléfono. Compártela desde su detalle.';
-    }
-    return `${count} invitaciones no tienen teléfono. Compártelas desde su detalle.`;
-  });
+  readonly noPhoneLabel = computed<string>(() =>
+    this.strategy().noPhoneNote(this.withoutPhoneCount()),
+  );
 
   constructor() {
     addIcons({ logoWhatsapp, checkmarkCircle, alertCircleOutline });
@@ -226,6 +344,7 @@ export class InvitationSendPage implements ViewWillEnter {
       return;
     }
 
+    const active = this.strategy();
     this.sending.set(true);
     try {
       let event = this.eventContext.event();
@@ -243,22 +362,13 @@ export class InvitationSendPage implements ViewWillEnter {
         return;
       }
 
-      const result = await this.invitationActions.shareWhatsApp(invitation, event, {
+      const result = await active.share(invitation, event, {
         notifyMarkFailure: false,
         toastAnchor: 'invitation-send-footer',
       });
       if (result.opened && result.marked) {
-        const now = new Date().toISOString();
-        this.invitations.update((items) =>
-          items.map((item) =>
-            item.id === invitation.id ? { ...item, whatsapp_sent_at: now } : item,
-          ),
-        );
-        if (this.skippedIds().has(invitation.id)) {
-          const nextSkipped = new Set(this.skippedIds());
-          nextSkipped.delete(invitation.id);
-          this.skippedIds.set(nextSkipped);
-        }
+        this.markLocalSentField(invitation.id, active.sentField, new Date().toISOString());
+        this.clearSkippedId(invitation.id);
         this.lastOpened.set({ id: invitation.id, groupName: invitation.group_name });
         this.markFailed.set(null);
       } else if (result.opened && !result.marked) {
@@ -277,21 +387,13 @@ export class InvitationSendPage implements ViewWillEnter {
       return;
     }
 
+    const active = this.strategy();
     this.retryingMark.set(true);
     try {
-      const ok = await this.invitationActions.markSent(failed.id);
+      const ok = await active.mark(failed.id);
       if (ok) {
-        const now = new Date().toISOString();
-        this.invitations.update((items) =>
-          items.map((item) =>
-            item.id === failed.id ? { ...item, whatsapp_sent_at: now } : item,
-          ),
-        );
-        if (this.skippedIds().has(failed.id)) {
-          const nextSkipped = new Set(this.skippedIds());
-          nextSkipped.delete(failed.id);
-          this.skippedIds.set(nextSkipped);
-        }
+        this.markLocalSentField(failed.id, active.sentField, new Date().toISOString());
+        this.clearSkippedId(failed.id);
         this.lastOpened.set({ id: failed.id, groupName: failed.groupName });
         this.markFailed.set(null);
       }
@@ -306,14 +408,11 @@ export class InvitationSendPage implements ViewWillEnter {
       return;
     }
 
+    const active = this.strategy();
     this.undoing.set(true);
     try {
-      await this.invitationsRepository.clearWhatsAppSent(last.id);
-      this.invitations.update((items) =>
-        items.map((item) =>
-          item.id === last.id ? { ...item, whatsapp_sent_at: null } : item,
-        ),
-      );
+      await active.clear(last.id);
+      this.markLocalSentField(last.id, active.sentField, null);
       this.lastOpened.set(null);
     } catch (err) {
       await this.invitationActions.showError(err, 'invitation-send-footer');
@@ -336,6 +435,27 @@ export class InvitationSendPage implements ViewWillEnter {
 
   togglePreview(): void {
     this.showPreview.update((value) => !value);
+  }
+
+  private markLocalSentField(
+    invitationId: string,
+    field: SentTimestampField,
+    value: string | null,
+  ): void {
+    this.invitations.update((items) =>
+      items.map((item) =>
+        item.id === invitationId ? { ...item, [field]: value } : item,
+      ),
+    );
+  }
+
+  private clearSkippedId(invitationId: string): void {
+    if (!this.skippedIds().has(invitationId)) {
+      return;
+    }
+    const nextSkipped = new Set(this.skippedIds());
+    nextSkipped.delete(invitationId);
+    this.skippedIds.set(nextSkipped);
   }
 
   private async initializePage(): Promise<void> {
@@ -378,7 +498,11 @@ export class InvitationSendPage implements ViewWillEnter {
   }
 
   private applyInitialBatchSelection(): void {
-    if (!this.eventContext.error() && !this.batchFilterInitialized) {
+    if (
+      this.mode() === 'invitation' &&
+      !this.eventContext.error() &&
+      !this.batchFilterInitialized
+    ) {
       this.selectedBatch.set(latestBatchId(this.batches()) ?? 'all');
       this.batchFilterInitialized = true;
     }

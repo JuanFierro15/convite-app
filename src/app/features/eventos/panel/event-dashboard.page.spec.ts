@@ -1012,4 +1012,79 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       }
     });
   });
+
+  describe('Tarjeta de recordatorio por WhatsApp', () => {
+    it('no aparece dos días antes ni el día después, y aparece el día anterior y el mismo día para propietario y ayudante', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-11-27T12:00:00-05:00'));
+        component.ionViewWillEnter();
+        await fixture.whenStable();
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.reminder-card')).toBeNull();
+
+        vi.setSystemTime(new Date('2026-11-28T09:59:00-05:00'));
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+
+        let card = fixture.nativeElement.querySelector('.reminder-card') as HTMLElement | null;
+        expect(card).not.toBeNull();
+        expect(card?.textContent).toContain('Recordatorio por WhatsApp');
+        expect(card?.textContent).toContain(
+          'Mañana es el evento. Recuérdales a las familias que confirmaron.',
+        );
+
+        const reminderBtn = fixture.debugElement.query(By.css('.reminder-card__button'));
+        expect(reminderBtn?.injector.get(RouterLink)?.urlTree?.toString()).toBe(
+          '/eventos/event-123/invitaciones/recordatorios',
+        );
+
+        mockEventContext.isOwner.set(false);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.reminder-card')).not.toBeNull();
+
+        vi.setSystemTime(new Date('2026-11-29T09:59:00-05:00'));
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+
+        card = fixture.nativeElement.querySelector('.reminder-card') as HTMLElement | null;
+        expect(card).not.toBeNull();
+        expect(card?.textContent).toContain(
+          'Hoy es el evento. Recuérdales a las familias que confirmaron.',
+        );
+
+        vi.setSystemTime(new Date('2026-11-30T09:59:00-05:00'));
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector('.reminder-card')).toBeNull();
+      } finally {
+        component.ionViewWillLeave();
+        vi.useRealTimers();
+      }
+    });
+
+    it('aparece automáticamente sin recargar cuando el reloj del panel pasa de 23:59 a 00:00 en Bogotá el día anterior', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-11-27T23:59:30-05:00'));
+        component.ionViewWillEnter();
+        await fixture.whenStable();
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.querySelector('.reminder-card')).toBeNull();
+
+        vi.advanceTimersByTime(60_000);
+        fixture.detectChanges();
+
+        const card = fixture.nativeElement.querySelector('.reminder-card') as HTMLElement | null;
+        expect(card).not.toBeNull();
+        expect(card?.textContent).toContain(
+          'Mañana es el evento. Recuérdales a las familias que confirmaron.',
+        );
+      } finally {
+        component.ionViewWillLeave();
+        vi.useRealTimers();
+      }
+    });
+  });
 });

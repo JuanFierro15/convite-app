@@ -58,6 +58,15 @@ export const routes: Routes = [
       ),
   },
   {
+    path: 'eventos/:id/invitaciones/recordatorios',
+    canActivate: [authGuard],
+    data: { mode: 'reminder' },
+    loadComponent: () =>
+      import('./features/invitaciones/envio/invitation-send.page').then(
+        (m) => m.InvitationSendPage,
+      ),
+  },
+  {
     path: 'eventos/:id/invitaciones/:invitationId',
     canActivate: [authGuard],
     loadComponent: () =>

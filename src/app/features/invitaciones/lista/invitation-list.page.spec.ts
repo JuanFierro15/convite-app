@@ -65,6 +65,7 @@ describe('InvitationListPage', () => {
     created_at: '2026-10-01T00:00:00-05:00',
     updated_at: '2026-10-01T00:00:00-05:00',
     whatsapp_sent_at: null,
+    reminder_sent_at: null,
     guests: [
       {
         id: 'g-1',
@@ -92,6 +93,7 @@ describe('InvitationListPage', () => {
     created_at: '2026-10-01T00:00:00-05:00',
     updated_at: '2026-10-01T00:00:00-05:00',
     whatsapp_sent_at: '2026-10-02T10:00:00-05:00',
+    reminder_sent_at: null,
     guests: [
       {
         id: 'g-2',
@@ -119,6 +121,7 @@ describe('InvitationListPage', () => {
     created_at: '2026-10-01T00:00:00-05:00',
     updated_at: '2026-10-01T00:00:00-05:00',
     whatsapp_sent_at: null,
+    reminder_sent_at: null,
     guests: [
       {
         id: 'g-3',
@@ -237,6 +240,7 @@ describe('InvitationListPage', () => {
       created_at: '2026-10-01T00:00:00-05:00',
       updated_at: '2026-10-01T00:00:00-05:00',
       whatsapp_sent_at: null,
+      reminder_sent_at: null,
       guests: [
         {
           id: 'g-m1',
@@ -288,6 +292,7 @@ describe('InvitationListPage', () => {
       created_at: '2026-10-01T00:00:00-05:00',
       updated_at: '2026-10-01T00:00:00-05:00',
       whatsapp_sent_at: null,
+      reminder_sent_at: null,
       guests: [
         {
           id: 'g-p1',
@@ -414,6 +419,7 @@ describe('InvitationListPage', () => {
           created_at: '2026-10-01T00:00:00-05:00',
           updated_at: '2026-10-01T00:00:00-05:00',
           whatsapp_sent_at: null,
+          reminder_sent_at: null,
           guests: [
             {
               id: `g-${index}`,
@@ -578,6 +584,7 @@ describe('InvitationListPage', () => {
         created_at: '2026-10-01T00:00:00-05:00',
         updated_at: '2026-10-01T00:00:00-05:00',
         whatsapp_sent_at: sentAt,
+        reminder_sent_at: null,
         guests: [
           {
             id: `g-${id}`,
@@ -748,6 +755,204 @@ describe('InvitationListPage', () => {
       expect(component.selectedBatchFilter()).toBe('all');
       expect(component.effectiveBatchFilter()).toBe('all');
       expect(component.filteredItems().length).toBe(3);
+    });
+  });
+
+  describe('botón de recordatorios', () => {
+    const reminderEvent = {
+      id: 'evt-123',
+      name: 'Baby Shower',
+      starts_at: '2026-11-29T15:00:00-05:00',
+      rsvp_deadline: '2026-11-15T00:00:00-05:00',
+    } as unknown as EventRow;
+
+    function makeReminderInvitation(
+      id: string,
+      rsvp: 'pending' | 'accepted' | 'declined',
+      phone: string | null,
+      reminderSentAt: string | null = null,
+    ): InvitationWithGuests {
+      return {
+        ...invWithoutSend,
+        id,
+        phone,
+        reminder_sent_at: reminderSentAt,
+        guests: [
+          {
+            ...invWithoutSend.guests[0],
+            id: `g-${id}`,
+            invitation_id: id,
+            rsvp,
+          },
+        ],
+      };
+    }
+
+    it('aparece solo dentro de la ventana y con destinatarios pendientes sin reminder_sent_at, y navega a recordatorios', async () => {
+      mockEventContext.event.set(reminderEvent);
+      component.invitations.set([
+        makeReminderInvitation('r-1', 'accepted', '+573001111111', null),
+        makeReminderInvitation('r-2', 'accepted', '+573002222222', '2026-11-28T09:00:00-05:00'),
+        makeReminderInvitation('r-3', 'accepted', null, null),
+        makeReminderInvitation('r-4', 'pending', '+573003333333', null),
+        makeReminderInvitation('r-5', 'declined', '+573004444444', null),
+      ]);
+      component.loading.set(false);
+
+      component.now.set(new Date('2026-11-27T12:00:00-05:00'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.send-reminder-button')).toBeNull();
+
+      component.now.set(new Date('2026-11-28T12:00:00-05:00'));
+      fixture.detectChanges();
+
+      const btn = fixture.nativeElement.querySelector('.send-reminder-button');
+      expect(btn).not.toBeNull();
+      expect(btn.textContent).toContain('Recordatorios (1 por enviar)');
+
+      const router = TestBed.inject(Router);
+      const navigateSpy = vi.spyOn(router, 'navigate').mockResolvedValue(true);
+      await component.openReminderQueue();
+      expect(navigateSpy).toHaveBeenCalledWith([
+        '/eventos',
+        'evt-123',
+        'invitaciones',
+        'recordatorios',
+      ]);
+
+      component.invitations.set([
+        makeReminderInvitation('r-1', 'accepted', '+573001111111', '2026-11-28T10:00:00-05:00'),
+        makeReminderInvitation('r-3', 'accepted', null, null),
+      ]);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.send-reminder-button')).toBeNull();
+    });
+
+    it('muestra el botón al cruzar la medianoche de apertura en Bogotá cambiando solo component.now', () => {
+      mockEventContext.event.set(reminderEvent);
+      component.invitations.set([
+        makeReminderInvitation('r-1', 'accepted', '+573001111111', null),
+      ]);
+      component.loading.set(false);
+
+      component.now.set(new Date('2026-11-27T23:59:00-05:00'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.send-reminder-button')).toBeNull();
+
+      component.now.set(new Date('2026-11-28T00:00:00-05:00'));
+      fixture.detectChanges();
+
+      const btn = fixture.nativeElement.querySelector('.send-reminder-button');
+      expect(btn).not.toBeNull();
+      expect(btn.textContent).toContain('Recordatorios (1 por enviar)');
+    });
+
+    it('oculta el botón al cruzar la medianoche de cierre en Bogotá cambiando solo component.now', () => {
+      mockEventContext.event.set(reminderEvent);
+      component.invitations.set([
+        makeReminderInvitation('r-1', 'accepted', '+573001111111', null),
+      ]);
+      component.loading.set(false);
+
+      component.now.set(new Date('2026-11-29T23:59:00-05:00'));
+      fixture.detectChanges();
+      const btn = fixture.nativeElement.querySelector('.send-reminder-button');
+      expect(btn).not.toBeNull();
+      expect(btn.textContent).toContain('Recordatorios (1 por enviar)');
+
+      component.now.set(new Date('2026-11-30T00:00:00-05:00'));
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.send-reminder-button')).toBeNull();
+    });
+
+    it('ionViewWillEnter actualiza now de inmediato a la hora actual del sistema', () => {
+      vi.useFakeTimers();
+      let localFixture: ComponentFixture<InvitationListPage> | null = null;
+      try {
+        const constructedAt = new Date('2026-11-27T10:00:00-05:00');
+        vi.setSystemTime(constructedAt);
+
+        localFixture = TestBed.createComponent(InvitationListPage);
+        localFixture.componentRef.setInput('id', 'evt-123');
+        const localComponent = localFixture.componentInstance;
+        expect(localComponent.now().getTime()).toBe(constructedAt.getTime());
+
+        const enteredAt = new Date('2026-11-28T00:00:00-05:00');
+        vi.setSystemTime(enteredAt);
+        expect(localComponent.now().getTime()).toBe(constructedAt.getTime());
+
+        localComponent.ionViewWillEnter();
+        expect(localComponent.now().getTime()).toBe(enteredAt.getTime());
+      } finally {
+        localFixture?.componentInstance.ionViewWillLeave();
+        localFixture?.destroy();
+        vi.useRealTimers();
+      }
+    });
+
+    it('el temporizador actualiza now cada 60 s tras ionViewWillEnter y se detiene en ionViewWillLeave', () => {
+      vi.useFakeTimers();
+      try {
+        const start = new Date('2026-11-27T23:59:30-05:00');
+        vi.setSystemTime(start);
+
+        component.ionViewWillEnter();
+        expect(component.now().getTime()).toBe(start.getTime());
+
+        vi.advanceTimersByTime(60_000);
+        expect(component.now().getTime()).toBe(start.getTime() + 60_000);
+
+        const afterTick = component.now().getTime();
+        component.ionViewWillLeave();
+
+        vi.advanceTimersByTime(120_000);
+        expect(component.now().getTime()).toBe(afterTick);
+      } finally {
+        component.ionViewWillLeave();
+        vi.useRealTimers();
+      }
+    });
+
+    it('llamar ionViewWillEnter dos veces seguidas y luego ionViewWillLeave una vez no deja intervalos vivos', () => {
+      vi.useFakeTimers();
+      try {
+        const firstEnter = new Date('2026-11-28T10:00:00-05:00');
+        vi.setSystemTime(firstEnter);
+        component.ionViewWillEnter();
+
+        const secondEnter = new Date('2026-11-28T10:05:00-05:00');
+        vi.setSystemTime(secondEnter);
+        component.ionViewWillEnter();
+        expect(component.now().getTime()).toBe(secondEnter.getTime());
+
+        component.ionViewWillLeave();
+
+        vi.advanceTimersByTime(120_000);
+        expect(component.now().getTime()).toBe(secondEnter.getTime());
+      } finally {
+        component.ionViewWillLeave();
+        vi.useRealTimers();
+      }
+    });
+
+    it('destruir el componente con el intervalo activo detiene el temporizador', () => {
+      vi.useFakeTimers();
+      try {
+        const start = new Date('2026-11-28T11:00:00-05:00');
+        vi.setSystemTime(start);
+        component.ionViewWillEnter();
+
+        vi.advanceTimersByTime(60_000);
+        const beforeDestroy = component.now().getTime();
+        expect(beforeDestroy).toBe(start.getTime() + 60_000);
+
+        fixture.destroy();
+
+        vi.advanceTimersByTime(120_000);
+        expect(component.now().getTime()).toBe(beforeDestroy);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });
