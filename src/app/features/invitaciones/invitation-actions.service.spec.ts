@@ -17,6 +17,7 @@ describe('InvitationActionsService', () => {
     guestLink: ReturnType<typeof vi.fn>;
     remove: ReturnType<typeof vi.fn>;
     markWhatsAppSent: ReturnType<typeof vi.fn>;
+    markReminderSent: ReturnType<typeof vi.fn>;
   };
   let mockAlertController: { create: ReturnType<typeof vi.fn> };
   let mockToastController: { create: ReturnType<typeof vi.fn> };
@@ -29,6 +30,7 @@ describe('InvitationActionsService', () => {
       guestLink: vi.fn().mockReturnValue('https://convite.test/i/ABC1234'),
       remove: vi.fn().mockResolvedValue(undefined),
       markWhatsAppSent: vi.fn().mockResolvedValue(undefined),
+      markReminderSent: vi.fn().mockResolvedValue(undefined),
     };
     mockAlertController = {
       create: vi.fn(),
@@ -413,6 +415,95 @@ describe('InvitationActionsService', () => {
 
       expect(success).toBe(false);
       expect(mockInvitationsRepo.markWhatsAppSent).toHaveBeenCalledWith('inv-fail');
+      expect(mockToastController.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('recordatorios', () => {
+    const reminderEvent = {
+      name: 'Fiesta de Ejemplo',
+      starts_at: '2026-11-29T15:00:00-05:00',
+      venue_name: 'Salón Ejemplo',
+      venue_address: 'Calle 1 # 2-3',
+      city: 'Neiva',
+      map_url: 'https://maps.example.test/salon',
+    };
+
+    it('reminderMessage arma el recordatorio con los datos del evento y el enlace', () => {
+      const msg = service.reminderMessage(
+        {
+          kind: 'group',
+          group_name: 'Familia Ejemplo',
+          code: 'ABC1234',
+        },
+        reminderEvent,
+        new Date('2026-11-28T10:00:00-05:00'),
+      );
+
+      expect(msg).toContain('Hola, familia Ejemplo.\n\nLes recordamos que mañana es el *Fiesta de Ejemplo*');
+      expect(msg).toContain('Lugar: Salón Ejemplo, Calle 1 # 2-3, Neiva');
+      expect(msg).toContain('Cómo llegar: https://maps.example.test/salon');
+      expect(msg).toContain('https://convite.test/i/ABC1234');
+    });
+
+    it('shareReminder abre wa.me con el recordatorio codificado y llama markReminderSent sin llamar markWhatsAppSent', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+
+      const result = await service.shareReminder(
+        {
+          id: 'inv-rem-1',
+          kind: 'group',
+          group_name: 'Familia Ejemplo',
+          phone: '+57 300 123 4567',
+          code: 'ABC1234',
+        },
+        reminderEvent,
+      );
+
+      expect(result).toEqual({ opened: true, marked: true });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      const openedUrl = openSpy.mock.calls[0][0] as string;
+      expect(openedUrl).toMatch(/^https:\/\/wa\.me\/573001234567\?text=/);
+      expect(decodeURIComponent(openedUrl)).toContain('Hola, familia Ejemplo.');
+      expect(decodeURIComponent(openedUrl)).toContain('https://convite.test/i/ABC1234');
+      expect(mockInvitationsRepo.markReminderSent).toHaveBeenCalledWith('inv-rem-1');
+      expect(mockInvitationsRepo.markWhatsAppSent).not.toHaveBeenCalled();
+      openSpy.mockRestore();
+    });
+
+    it('shareReminder muestra toast de advertencia específico si markReminderSent falla', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+      mockInvitationsRepo.markReminderSent.mockRejectedValue(new Error('DB error'));
+
+      const result = await service.shareReminder(
+        {
+          id: 'inv-rem-err',
+          kind: 'individual',
+          group_name: 'Persona Ejemplo',
+          phone: '+573001234567',
+          code: 'ABC1234',
+        },
+        reminderEvent,
+        { toastAnchor: 'invitation-send-footer' },
+      );
+
+      expect(result).toEqual({ opened: true, marked: false });
+      expect(mockToastController.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Se abrió WhatsApp, pero no pudimos marcar el recordatorio como enviado.',
+          color: 'warning',
+          positionAnchor: 'invitation-send-footer',
+        }),
+      );
+      openSpy.mockRestore();
+    });
+
+    it('markReminderSent devuelve true al guardar y false cuando falla sin lanzar ni mostrar toast', async () => {
+      expect(await service.markReminderSent('inv-rem-ok')).toBe(true);
+      expect(mockInvitationsRepo.markReminderSent).toHaveBeenCalledWith('inv-rem-ok');
+
+      mockInvitationsRepo.markReminderSent.mockRejectedValueOnce(new Error('DB error'));
+      expect(await service.markReminderSent('inv-rem-fail')).toBe(false);
       expect(mockToastController.create).not.toHaveBeenCalled();
     });
   });

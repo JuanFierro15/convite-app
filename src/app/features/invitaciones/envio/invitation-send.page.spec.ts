@@ -39,6 +39,8 @@ function createInvitation(
   phone: string | null,
   whatsapp_sent_at: string | null = null,
   batch_id: string | null = null,
+  rsvp: 'pending' | 'accepted' | 'declined' = 'pending',
+  reminder_sent_at: string | null = null,
 ): InvitationWithGuests {
   return {
     id,
@@ -51,6 +53,7 @@ function createInvitation(
     created_at: '2026-01-01T00:00:00-05:00',
     updated_at: '2026-01-01T00:00:00-05:00',
     whatsapp_sent_at,
+    reminder_sent_at,
     guests: [
       {
         id: `gst-${id}-1`,
@@ -58,7 +61,7 @@ function createInvitation(
         event_id: 'evt-1',
         full_name: `${group_name} Invitado`,
         sort_order: 1,
-        rsvp: 'pending',
+        rsvp,
         arrived_at: null,
         arrived_by: null,
         rsvp_updated_at: null,
@@ -85,14 +88,18 @@ describe('InvitationSendPage', () => {
   let mockInvitationsRepo: {
     list: ReturnType<typeof vi.fn>;
     clearWhatsAppSent: ReturnType<typeof vi.fn>;
+    clearReminderSent: ReturnType<typeof vi.fn>;
   };
   let mockRealtime: {
     watch: ReturnType<typeof vi.fn>;
   };
   let mockInvitationActions: {
     shareWhatsApp: ReturnType<typeof vi.fn>;
+    shareReminder: ReturnType<typeof vi.fn>;
     markSent: ReturnType<typeof vi.fn>;
+    markReminderSent: ReturnType<typeof vi.fn>;
     whatsAppMessage: ReturnType<typeof vi.fn>;
+    reminderMessage: ReturnType<typeof vi.fn>;
     showError: ReturnType<typeof vi.fn>;
   };
 
@@ -116,6 +123,7 @@ describe('InvitationSendPage', () => {
     mockInvitationsRepo = {
       list: vi.fn().mockResolvedValue([invitationA, invitationB, invitationC, invitationD]),
       clearWhatsAppSent: vi.fn().mockResolvedValue(undefined),
+      clearReminderSent: vi.fn().mockResolvedValue(undefined),
     };
 
     mockRealtime = {
@@ -124,8 +132,11 @@ describe('InvitationSendPage', () => {
 
     mockInvitationActions = {
       shareWhatsApp: vi.fn().mockResolvedValue({ opened: true, marked: true }),
+      shareReminder: vi.fn().mockResolvedValue({ opened: true, marked: true }),
       markSent: vi.fn().mockResolvedValue(true),
+      markReminderSent: vi.fn().mockResolvedValue(true),
       whatsAppMessage: vi.fn().mockReturnValue('Hola A, te invitamos a nuestro evento.'),
+      reminderMessage: vi.fn().mockReturnValue('Hola A, te recordamos nuestro evento.'),
       showError: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -695,6 +706,254 @@ describe('InvitationSendPage', () => {
       const preview = component.previewText();
       expect(preview).toBe('Hola A, te invitamos a nuestro evento.');
       expect(mockInvitationActions.whatsAppMessage).toHaveBeenCalledWith(invB2First, mockEvent);
+    });
+  });
+
+  describe('modo recordatorio', () => {
+    const batch1: InvitationBatchRow = {
+      id: 'batch-1',
+      event_id: 'evt-1',
+      name: 'Primera tanda extra',
+      rsvp_deadline: '2026-11-20T23:59:59-05:00',
+      created_at: '2026-10-02T00:00:00-05:00',
+    };
+
+    const recFirst = createInvitation(
+      'rec-1',
+      'Familia Confirmada Uno',
+      '+573001111111',
+      '2026-11-01T10:00:00-05:00',
+      null,
+      'accepted',
+      null,
+    );
+    const recSecond = createInvitation(
+      'rec-2',
+      'Familia Confirmada Dos',
+      '+573002222222',
+      null,
+      'batch-1',
+      'accepted',
+      null,
+    );
+    const recAlreadySent = createInvitation(
+      'rec-sent',
+      'Familia Recordada',
+      '+573003333333',
+      '2026-11-01T10:00:00-05:00',
+      null,
+      'accepted',
+      '2026-11-28T09:00:00-05:00',
+    );
+    const recDeclined = createInvitation(
+      'rec-dec',
+      'Familia Rechazada',
+      '+573004444444',
+      null,
+      null,
+      'declined',
+      null,
+    );
+    const recPending = createInvitation(
+      'rec-pen',
+      'Familia Pendiente',
+      '+573005555555',
+      null,
+      null,
+      'pending',
+      null,
+    );
+    const recNoPhone = createInvitation(
+      'rec-nophone',
+      'Familia Sin Teléfono',
+      null,
+      null,
+      null,
+      'accepted',
+      null,
+    );
+
+    beforeEach(() => {
+      fixture.componentRef.setInput('mode', 'reminder');
+    });
+
+    it('muestra título "Enviar recordatorios" y oculta selector de tandas aunque haya tandas', async () => {
+      mockEventContext.batches.set([batch1]);
+      mockInvitationsRepo.list.mockResolvedValue([recFirst, recSecond]);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('ion-title')?.textContent?.trim()).toBe(
+        'Enviar recordatorios',
+      );
+      expect(component.strategy().backHref).toBe('/eventos/evt-1/panel');
+      expect(fixture.nativeElement.querySelector('ion-select')).toBeNull();
+      expect(component.queue().map((i) => i.id)).toEqual(['rec-1', 'rec-2']);
+    });
+
+    it('filtra destinatarios confirmados con teléfono sin importar whatsapp_sent_at y excluye ya recordados, declined, pending y sin teléfono', () => {
+      component.invitations.set([
+        recFirst,
+        recSecond,
+        recAlreadySent,
+        recDeclined,
+        recPending,
+        recNoPhone,
+      ]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      expect(component.withPhone().map((i) => i.id)).toEqual(['rec-1', 'rec-2', 'rec-sent']);
+      expect(component.queue().map((i) => i.id)).toEqual(['rec-1', 'rec-2']);
+      expect(component.sentCount()).toBe(1);
+      expect(fixture.nativeElement.querySelector('.progress-label')?.textContent).toContain(
+        '1 de 3 enviados',
+      );
+      expect(fixture.nativeElement.querySelector('.no-phone-note')?.textContent).toContain(
+        '1 familia que confirmó no tiene teléfono. Avísale por otro medio.',
+      );
+    });
+
+    it('muestra nota plural cuando hay varias familias confirmadas sin teléfono', () => {
+      const recNoPhone2 = createInvitation(
+        'rec-nophone-2',
+        'Familia Sin Teléfono 2',
+        null,
+        null,
+        null,
+        'accepted',
+        null,
+      );
+      component.invitations.set([recFirst, recNoPhone, recNoPhone2]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('.no-phone-note')?.textContent).toContain(
+        '2 familias que confirmaron no tienen teléfono. Avísales por otro medio.',
+      );
+    });
+
+    it('envía la primera, pasa a la segunda, bloquea doble toque simultáneo y al terminar muestra el estado vacío', async () => {
+      component.invitations.set([recFirst, recSecond]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      let resolveShare!: (value: { opened: boolean; marked: boolean }) => void;
+      mockInvitationActions.shareReminder.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveShare = resolve;
+          }),
+      );
+
+      const firstClick = component.sendCurrent();
+      const secondClick = component.sendCurrent();
+      resolveShare({ opened: true, marked: true });
+      await Promise.all([firstClick, secondClick]);
+      fixture.detectChanges();
+
+      expect(mockInvitationActions.shareReminder).toHaveBeenCalledTimes(1);
+      expect(mockInvitationActions.shareReminder).toHaveBeenCalledWith(
+        recFirst,
+        mockEvent,
+        { notifyMarkFailure: false, toastAnchor: 'invitation-send-footer' },
+      );
+      expect(component.current()?.id).toBe('rec-2');
+      expect(fixture.nativeElement.querySelector('.progress-label')?.textContent).toContain(
+        '1 de 2 enviados',
+      );
+
+      mockInvitationActions.shareReminder.mockResolvedValueOnce({ opened: true, marked: true });
+      await component.sendCurrent();
+      fixture.detectChanges();
+
+      expect(component.current()).toBeNull();
+      expect(fixture.nativeElement.textContent).toContain(
+        'Ya se enviaron todos los recordatorios.',
+      );
+      expect(fixture.nativeElement.querySelector('ion-footer')).toBeNull();
+    });
+
+    it('deshacer llama clearReminderSent (no clearWhatsAppSent) y reintentar marcado llama markReminderSent', async () => {
+      component.invitations.set([recFirst, recSecond]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      mockInvitationActions.shareReminder.mockResolvedValueOnce({ opened: true, marked: false });
+      await component.sendCurrent();
+      fixture.detectChanges();
+
+      const markFailedEl = fixture.nativeElement.querySelector('.mark-failed');
+      expect(markFailedEl?.textContent).toContain(
+        'Se abrió el chat, pero no pudimos marcar el recordatorio como enviado.',
+      );
+      expect(markFailedEl?.textContent).toContain('Marcar como enviado');
+
+      mockInvitationActions.markReminderSent.mockResolvedValueOnce(true);
+      await component.retryMark();
+      fixture.detectChanges();
+
+      expect(mockInvitationActions.markReminderSent).toHaveBeenCalledWith('rec-1');
+      expect(mockInvitationActions.markSent).not.toHaveBeenCalled();
+      expect(component.current()?.id).toBe('rec-2');
+
+      await component.undoLast();
+      fixture.detectChanges();
+
+      expect(mockInvitationsRepo.clearReminderSent).toHaveBeenCalledWith('rec-1');
+      expect(mockInvitationsRepo.clearWhatsAppSent).not.toHaveBeenCalled();
+      expect(component.current()?.id).toBe('rec-1');
+    });
+
+    it('Saltar por ahora manda la familia al final de la cola de recordatorios', () => {
+      component.invitations.set([recFirst, recSecond]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      component.skipCurrent();
+      fixture.detectChanges();
+
+      expect(component.queue().map((i) => i.id)).toEqual(['rec-2', 'rec-1']);
+    });
+
+    it('muestra estados vacíos exactos cuando nadie ha confirmado o ninguna confirmada tiene teléfono', () => {
+      component.invitations.set([recDeclined, recPending]);
+      component.loading.set(false);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toContain(
+        'Todavía nadie ha confirmado su asistencia.',
+      );
+
+      component.invitations.set([recNoPhone, recPending]);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.textContent).toContain(
+        'Ninguna familia que confirmó tiene teléfono.',
+      );
+    });
+
+    it('saca de la cola a una familia marcada desde otro celular por Realtime', async () => {
+      mockInvitationsRepo.list.mockResolvedValueOnce([recFirst, recSecond]);
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.queue().map((i) => i.id)).toEqual(['rec-1', 'rec-2']);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      mockInvitationsRepo.list.mockResolvedValueOnce([
+        { ...recFirst, reminder_sent_at: '2026-11-28T12:00:00-05:00' },
+        recSecond,
+      ]);
+
+      realtimeCallback();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.queue().map((i) => i.id)).toEqual(['rec-2']);
     });
   });
 });

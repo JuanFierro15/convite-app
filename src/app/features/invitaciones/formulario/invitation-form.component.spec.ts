@@ -127,6 +127,7 @@ describe('InvitationFormComponent', () => {
       created_at: '2026-10-25T00:00:00Z',
       updated_at: '2026-10-25T00:00:00Z',
       whatsapp_sent_at: null,
+      reminder_sent_at: null,
       guests: [
         {
           id: 'guest-1',
@@ -324,6 +325,7 @@ describe('InvitationFormComponent', () => {
       created_at: '2026-10-25T00:00:00Z',
       updated_at: '2026-10-25T00:00:00Z',
       whatsapp_sent_at: null,
+      reminder_sent_at: null,
       guests: [
         {
           id: 'g-1',
@@ -383,6 +385,7 @@ describe('InvitationFormComponent', () => {
       created_at: '2026-10-25T00:00:00Z',
       updated_at: '2026-10-25T00:00:00Z',
       whatsapp_sent_at: null,
+      reminder_sent_at: null,
       guests: [
         {
           id: 'g-x',
@@ -447,6 +450,7 @@ describe('InvitationFormComponent', () => {
         created_at: '2026-10-25T00:00:00Z',
         updated_at: '2026-10-25T00:00:00Z',
         whatsapp_sent_at: null,
+        reminder_sent_at: null,
         guests: [
           {
             id: 'g-1',
@@ -587,6 +591,7 @@ describe('InvitationFormComponent', () => {
         created_at: '2026-10-25T00:00:00Z',
         updated_at: '2026-10-25T00:00:00Z',
         whatsapp_sent_at: null,
+        reminder_sent_at: null,
         guests: [
           {
             id: 'g-1',
@@ -665,6 +670,7 @@ describe('InvitationFormComponent', () => {
         created_at: '2026-10-25T00:00:00Z',
         updated_at: '2026-10-25T00:00:00Z',
         whatsapp_sent_at: null,
+        reminder_sent_at: null,
         guests: [
           {
             id: 'g-o1',

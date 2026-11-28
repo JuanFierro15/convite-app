@@ -51,6 +51,7 @@ describe('InvitationsRepository', () => {
           created_at: '2026-10-25T00:00:00Z',
           updated_at: '2026-10-25T00:00:00Z',
           whatsapp_sent_at: null,
+          reminder_sent_at: null,
           guests: [
             {
               id: 'guest-1',
@@ -102,6 +103,7 @@ describe('InvitationsRepository', () => {
           created_at: '2026-10-25T00:00:00Z',
           updated_at: '2026-10-25T00:00:00Z',
           whatsapp_sent_at: null,
+          reminder_sent_at: null,
           guests: [],
         },
         error: null,
@@ -132,6 +134,7 @@ describe('InvitationsRepository', () => {
           created_at: '2026-10-25T00:00:00Z',
           updated_at: '2026-10-25T00:00:00Z',
           whatsapp_sent_at: null,
+          reminder_sent_at: null,
           guests: [],
         },
         error: null,
@@ -178,6 +181,7 @@ describe('InvitationsRepository', () => {
           created_at: '2026-10-25T00:00:00Z',
           updated_at: '2026-10-25T00:00:00Z',
           whatsapp_sent_at: null,
+          reminder_sent_at: null,
           guests: [
             {
               id: 'g-2',
@@ -236,6 +240,7 @@ describe('InvitationsRepository', () => {
               created_at: '2026-10-25T00:00:00Z',
               updated_at: '2026-10-25T00:00:00Z',
               whatsapp_sent_at: null,
+              reminder_sent_at: '2026-11-28T10:00:00Z',
               guests: [],
             },
             {
@@ -249,6 +254,7 @@ describe('InvitationsRepository', () => {
               created_at: '2026-10-25T00:00:00Z',
               updated_at: '2026-10-25T00:00:00Z',
               whatsapp_sent_at: null,
+              reminder_sent_at: null,
               guests: [],
             },
           ],
@@ -260,13 +266,15 @@ describe('InvitationsRepository', () => {
       const items = await repository.list('event-1');
       expect(items[0].group_name).toBe('Familia Álvarez');
       expect(items[0].batch_id).toBeNull();
+      expect(items[0].reminder_sent_at).toBeNull();
       expect(items[1].group_name).toBe('Familia Zapata');
       expect(items[1].batch_id).toBe('batch-2');
+      expect(items[1].reminder_sent_at).toBe('2026-11-28T10:00:00Z');
     });
   });
 
   describe('get', () => {
-    it('copia batch_id al consultar una invitación', async () => {
+    it('copia batch_id y reminder_sent_at al consultar una invitación', async () => {
       const mockQuery = {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
@@ -282,6 +290,7 @@ describe('InvitationsRepository', () => {
             created_at: '2026-10-25T00:00:00Z',
             updated_at: '2026-10-25T00:00:00Z',
             whatsapp_sent_at: null,
+            reminder_sent_at: '2026-11-28T11:00:00Z',
             guests: [],
           },
           error: null,
@@ -291,6 +300,56 @@ describe('InvitationsRepository', () => {
 
       const item = await repository.get('inv-1');
       expect(item?.batch_id).toBe('batch-1');
+      expect(item?.reminder_sent_at).toBe('2026-11-28T11:00:00Z');
+    });
+  });
+
+  describe('markReminderSent y clearReminderSent', () => {
+    it('markReminderSent actualiza reminder_sent_at con ISO solo cuando es null', async () => {
+      const mockIs = vi.fn().mockResolvedValue({ error: null });
+      const mockEq = vi.fn().mockReturnValue({ is: mockIs });
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq });
+      mockSupabase.client.from.mockReturnValue({ update: mockUpdate });
+
+      await repository.markReminderSent('inv-1');
+
+      expect(mockSupabase.client.from).toHaveBeenCalledWith('invitations');
+      expect(mockUpdate).toHaveBeenCalledWith({
+        reminder_sent_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/),
+      });
+      expect(mockEq).toHaveBeenCalledWith('id', 'inv-1');
+      expect(mockIs).toHaveBeenCalledWith('reminder_sent_at', null);
+    });
+
+    it('clearReminderSent limpia reminder_sent_at a null', async () => {
+      const mockEq = vi.fn().mockResolvedValue({ error: null });
+      const mockUpdate = vi.fn().mockReturnValue({ eq: mockEq });
+      mockSupabase.client.from.mockReturnValue({ update: mockUpdate });
+
+      await repository.clearReminderSent('inv-1');
+
+      expect(mockSupabase.client.from).toHaveBeenCalledWith('invitations');
+      expect(mockUpdate).toHaveBeenCalledWith({ reminder_sent_at: null });
+      expect(mockEq).toHaveBeenCalledWith('id', 'inv-1');
+    });
+
+    it('markReminderSent y clearReminderSent lanzan el error exacto de toUserError cuando fallan', async () => {
+      const mockIs = vi.fn().mockResolvedValue({ error: { message: 'db_error' } });
+      const mockEqMark = vi.fn().mockReturnValue({ is: mockIs });
+      const mockUpdateMark = vi.fn().mockReturnValue({ eq: mockEqMark });
+      mockSupabase.client.from.mockReturnValueOnce({ update: mockUpdateMark });
+
+      await expect(repository.markReminderSent('inv-1')).rejects.toThrow(
+        'No pudimos guardar el cambio. Inténtalo de nuevo.',
+      );
+
+      const mockEqClear = vi.fn().mockResolvedValue({ error: { message: 'Failed to fetch' } });
+      const mockUpdateClear = vi.fn().mockReturnValue({ eq: mockEqClear });
+      mockSupabase.client.from.mockReturnValueOnce({ update: mockUpdateClear });
+
+      await expect(repository.clearReminderSent('inv-1')).rejects.toThrow(
+        'No pudimos conectarnos. Revisa tu conexión e inténtalo de nuevo.',
+      );
     });
   });
 

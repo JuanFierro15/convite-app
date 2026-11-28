@@ -57,8 +57,10 @@ import {
   RealtimeService,
   batchLabel,
   invitationStatus,
+  isReminderRecipient,
   normalizeSearchText,
   paginate,
+  reminderWindowOpen,
   rsvpCounts,
 } from '../../../core';
 import { EmptyStateComponent, PaginationComponent, StatusBadgeComponent } from '../../../shared';
@@ -285,6 +287,22 @@ export class InvitationListPage implements ViewWillEnter {
     ).length,
   );
 
+  readonly pendingReminderCount = computed<number>(() =>
+    this.invitations().filter(
+      (invitation) =>
+        isReminderRecipient(invitation) && invitation.reminder_sent_at === null,
+    ).length,
+  );
+
+  readonly showReminderButton = computed<boolean>(() => {
+    const currentEvent = this.eventContext.event();
+    return (
+      currentEvent !== null &&
+      reminderWindowOpen(currentEvent.starts_at) &&
+      this.pendingReminderCount() > 0
+    );
+  });
+
   constructor() {
     addIcons({
       add,
@@ -383,6 +401,10 @@ export class InvitationListPage implements ViewWillEnter {
 
   async openSendQueue(): Promise<void> {
     await this.router.navigate(['/eventos', this.id(), 'invitaciones', 'envio']);
+  }
+
+  async openReminderQueue(): Promise<void> {
+    await this.router.navigate(['/eventos', this.id(), 'invitaciones', 'recordatorios']);
   }
 
   async openDetail(invitationId: string): Promise<void> {

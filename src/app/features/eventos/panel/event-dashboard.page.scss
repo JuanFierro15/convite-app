@@ -83,6 +83,34 @@
   }
 }
 
+.reminder-card {
+  margin: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-card);
+  background: var(--ion-card-background);
+
+  &__content {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+  }
+
+  &__title {
+    margin: 0;
+    color: var(--ion-text-color);
+  }
+
+  &__text {
+    margin: 0;
+    color: var(--ion-color-medium);
+  }
+
+  &__button {
+    margin: 0;
+  }
+}
+
 .dashboard-section {
   display: flex;
   flex-direction: column;

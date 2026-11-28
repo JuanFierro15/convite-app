@@ -62,6 +62,7 @@ describe('InvitationDetailPage', () => {
     created_at: '2026-10-01T00:00:00-05:00',
     updated_at: '2026-10-01T00:00:00-05:00',
     whatsapp_sent_at: null,
+    reminder_sent_at: null,
     guests: [
       {
         id: 'g-1',

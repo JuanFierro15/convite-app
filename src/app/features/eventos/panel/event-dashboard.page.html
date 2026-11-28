@@ -59,6 +59,24 @@
         </ion-card-content>
       </ion-card>
 
+      @if (showReminderCard()) {
+        <ion-card class="reminder-card">
+          <ion-card-content class="reminder-card__content">
+            <h2 class="text-section reminder-card__title">Recordatorio por WhatsApp</h2>
+            <p class="text-body reminder-card__text">{{ reminderCardText() }}</p>
+            <ion-button
+              expand="block"
+              color="success"
+              class="reminder-card__button"
+              [routerLink]="['/eventos', id(), 'invitaciones', 'recordatorios']"
+            >
+              <ion-icon slot="start" name="logo-whatsapp" aria-hidden="true"></ion-icon>
+              Enviar recordatorios
+            </ion-button>
+          </ion-card-content>
+        </ion-card>
+      }
+
       <section class="dashboard-section" aria-labelledby="kpi-section-title">
         <h2 id="kpi-section-title" class="text-section dashboard-section__title">
           Resumen de asistencia

@@ -39,6 +39,7 @@ import {
   giftOutline,
   gridOutline,
   imagesOutline,
+  logoWhatsapp,
   mailOutline,
   qrCodeOutline,
   time,
@@ -62,6 +63,7 @@ import {
   daysUntil,
   formatTime,
   nextDeadline,
+  reminderWindowOpen,
   tasksCardText,
   toBogotaDateInput,
 } from '../../../core';
@@ -219,6 +221,21 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
     return 'El evento ya pasó';
   });
 
+  readonly showReminderCard = computed<boolean>(() => {
+    const currentEvent = this.event();
+    return currentEvent ? reminderWindowOpen(currentEvent.starts_at, this.now()) : false;
+  });
+
+  readonly reminderCardText = computed<string>(() => {
+    const currentEvent = this.event();
+    if (!currentEvent) {
+      return '';
+    }
+    return daysUntil(currentEvent.starts_at, this.now()) === 0
+      ? 'Hoy es el evento. Recuérdales a las familias que confirmaron.'
+      : 'Mañana es el evento. Recuérdales a las familias que confirmaron.';
+  });
+
   readonly eventDateText = computed<string>(() => {
     const currentEvent = this.event();
     return currentEvent ? formatDayMonthBogota(currentEvent.starts_at) : '';
@@ -258,6 +275,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
       checkboxOutline,
       qrCodeOutline,
       imagesOutline,
+      logoWhatsapp,
     });
 
     this.destroyRef.onDestroy(() => {

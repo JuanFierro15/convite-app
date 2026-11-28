@@ -439,6 +439,7 @@ export type Database = {
           id: string
           kind: string
           phone: string | null
+          reminder_sent_at: string | null
           updated_at: string
           whatsapp_sent_at: string | null
         }
@@ -451,6 +452,7 @@ export type Database = {
           id?: string
           kind?: string
           phone?: string | null
+          reminder_sent_at?: string | null
           updated_at?: string
           whatsapp_sent_at?: string | null
         }
@@ -463,6 +465,7 @@ export type Database = {
           id?: string
           kind?: string
           phone?: string | null
+          reminder_sent_at?: string | null
           updated_at?: string
           whatsapp_sent_at?: string | null
         }
