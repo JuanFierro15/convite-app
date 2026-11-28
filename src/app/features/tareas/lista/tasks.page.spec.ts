@@ -225,9 +225,9 @@ describe('TasksPage', () => {
   });
 
   it('muestra tres grupos y mantiene Hechas plegadas por defecto', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const compiled = fixture.nativeElement as HTMLElement;
@@ -259,9 +259,9 @@ describe('TasksPage', () => {
   });
 
   it('filtra por perfil y por Sin asignar', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     component.selectedFilter.set('prof-1');
@@ -294,9 +294,9 @@ describe('TasksPage', () => {
   });
 
   it('marca una tarea y revierte optimismo si falla la petición', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
 
     mockTasksRepo.setDone.mockRejectedValueOnce(new Error('Sin conexión'));
 
@@ -311,9 +311,9 @@ describe('TasksPage', () => {
   });
 
   it('pregunta de pago: propietario con gasto abonado sí, pagado no, deshacer no, ayudante no', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
 
     const taskUpcoming = component.tasks().find((t) => t.id === 'task-upcoming')!;
     await component.toggleTaskDone(taskUpcoming);
@@ -353,9 +353,9 @@ describe('TasksPage', () => {
   });
 
   it('botón Registrar pago abre el formulario con el saldo restante', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
 
     const taskUpcoming = component.tasks().find((t) => t.id === 'task-upcoming')!;
     await component.toggleTaskDone(taskUpcoming);
@@ -401,9 +401,9 @@ describe('TasksPage', () => {
   });
 
   it('borrar tarea en sus tres casos con la casilla desmarcada por defecto', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
 
     mockModalCtrl.create.mockResolvedValue({
       present: vi.fn().mockResolvedValue(undefined),
@@ -487,9 +487,9 @@ describe('TasksPage', () => {
     };
     mockTasksRepo.list.mockResolvedValue([taskWithNote]);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const toggleSpy = vi.spyOn(component, 'toggleTaskDone');
@@ -522,9 +522,9 @@ describe('TasksPage', () => {
     };
     mockTasksRepo.list.mockResolvedValue([taskWithoutNote]);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const infoBtn = fixture.debugElement.query(By.css('.task-info-btn'));
@@ -537,9 +537,9 @@ describe('TasksPage', () => {
   });
 
   it('tocar .task-checkbox-btn llama a toggleTaskDone una sola vez y no despliega la descripción', async () => {
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const toggleSpy = vi.spyOn(component, 'toggleTaskDone');
@@ -564,9 +564,9 @@ describe('TasksPage', () => {
     };
     mockTasksRepo.list.mockResolvedValue([taskWithNote]);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const infoBtn = fixture.debugElement.query(By.css('.task-info-btn'));
@@ -609,9 +609,9 @@ describe('TasksPage', () => {
 
     mockTasksRepo.list.mockResolvedValue([...overdueTasks, ...upcomingTasks]);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     const page1Status = fixture.debugElement.query(By.css('.pagination__status'));
@@ -690,9 +690,9 @@ describe('TasksPage', () => {
 
     mockTasksRepo.list.mockResolvedValue([...overdueTasks, ...upcomingTasks, doneTask]);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     component.showDone.set(true);
@@ -726,9 +726,9 @@ describe('TasksPage', () => {
 
     mockTasksRepo.list.mockResolvedValue(upcomingTasks);
 
-    component.today.set('2026-11-05');
     component.ionViewWillEnter();
     await fixture.whenStable();
+    component.today.set('2026-11-05');
     fixture.detectChanges();
 
     component.goToNextPage();
