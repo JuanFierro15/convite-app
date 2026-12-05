@@ -1038,25 +1038,38 @@ export async function removeTestPhotoFiles(adminClient, eventId) {
   if (!adminClient || !eventId) {
     return;
   }
-  let offset = 0;
   const limit = 100;
-  while (true) {
-    const { data: files, error } = await adminClient.storage
-      .from('event-photos')
-      .list(eventId, { limit, offset });
-    if (error || !files || files.length === 0) {
-      break;
+  const paths = [];
+  // Se lista todo antes de borrar: borrar entre páginas desplaza el offset y salta archivos.
+  try {
+    for (let offset = 0; ; offset += limit) {
+      const { data: files, error } = await adminClient.storage
+        .from('event-photos')
+        .list(eventId, { limit, offset });
+      if (error || !files) {
+        return;
+      }
+      for (const file of files) {
+        if (file.name && file.name !== '.emptyFolderPlaceholder') {
+          paths.push(`${eventId}/${file.name}`);
+        }
+      }
+      if (files.length < limit) {
+        break;
+      }
     }
-    const paths = files
-      .filter((file) => file.name && file.name !== '.emptyFolderPlaceholder')
-      .map((file) => `${eventId}/${file.name}`);
-    if (paths.length > 0) {
-      await adminClient.storage.from('event-photos').remove(paths);
+  } catch {
+    return;
+  }
+
+  for (let start = 0; start < paths.length; start += limit) {
+    try {
+      await adminClient.storage
+        .from('event-photos')
+        .remove(paths.slice(start, start + limit));
+    } catch {
+      // Es limpieza de pruebas: un lote fallido no debe tumbar la corrida ni frenar los demás.
     }
-    if (files.length < limit) {
-      break;
-    }
-    offset += limit;
   }
 }
 
