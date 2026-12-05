@@ -49,6 +49,7 @@
 }
 
 .invitation-card {
+  position: relative;
   margin: 0;
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-card);
@@ -71,14 +72,41 @@
 }
 
 .invitation-header-row {
+  color: var(--ion-text-color);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
 
-.group-name {
-  color: var(--ion-text-color);
+// :where() deja la especificidad en cero para que .text-name siga fijando la tipografía.
+:where(.invitation-card__open) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+// El enlace estirado hace que tocar cualquier parte de la tarjeta abra el detalle.
+.invitation-card__open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.invitation-card__open:focus-visible {
+  outline: none;
+}
+
+.invitation-card__open:focus-visible::after {
+  outline: 2px solid var(--ion-color-primary);
+  outline-offset: -2px;
+  border-radius: var(--radius-lg);
 }
 
 .summary-text {
@@ -113,14 +141,38 @@
 }
 
 .guest-chip {
+  // El chip está posicionado y taparía el enlace estirado de la tarjeta.
+  pointer-events: none;
   margin: 0;
   height: 28px;
   font-size: 0.75rem;
 }
 
 .whatsapp-button {
+  position: relative;
+  z-index: 1;
   flex-shrink: 0;
   min-width: 44px;
   min-height: 44px;
+}
+
+ion-fab {
+  transition:
+    transform 200ms ease,
+    opacity 200ms ease,
+    visibility 200ms ease;
+}
+
+.fab--hidden {
+  transform: translateY(calc(100% + 32px));
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ion-fab {
+    transition: none;
+  }
 }
 

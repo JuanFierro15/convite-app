@@ -33,6 +33,7 @@ import {
   IonTitle,
   IonToolbar,
   ModalController,
+  ScrollCustomEvent,
   SearchbarCustomEvent,
   SegmentCustomEvent,
   SelectCustomEvent,
@@ -63,13 +64,19 @@ import {
   paginate,
   reminderWindowOpen,
   rsvpCounts,
+  UserError,
+  userMessage,
 } from '../../../core';
 import { EmptyStateComponent, PaginationComponent, StatusBadgeComponent } from '../../../shared';
+import { ScrollHintDirective } from '../../../shared/directives/scroll-hint.directive';
 import { createDiscardGuard } from '../formulario/discard-guard';
 import { InvitationFormComponent } from '../formulario/invitation-form.component';
 import { InvitationActionsService } from '../invitation-actions.service';
 
 export const INVITATIONS_PAGE_SIZE = 6;
+
+const FAB_SCROLL_THRESHOLD = 8;
+const FAB_ALWAYS_VISIBLE_TOP = 56;
 
 export type InvitationFilter = 'all' | InvitationStatus;
 
@@ -134,6 +141,7 @@ function formatInvitationSummary(guests: readonly GuestRow[]): string {
     IonSpinner,
     EmptyStateComponent,
     PaginationComponent,
+    ScrollHintDirective,
     StatusBadgeComponent,
   ],
 })
@@ -181,6 +189,8 @@ export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
 
   readonly content = viewChild(IonContent);
   readonly currentPage = signal<number>(1);
+  readonly fabHidden = signal<boolean>(false);
+  private lastScrollTop = 0;
 
   private readonly mappedItems = computed<InvitationListItem[]>(() =>
     this.invitations().map((invitation) => ({
@@ -332,6 +342,7 @@ export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
   }
 
   ionViewWillEnter(): void {
+    this.fabHidden.set(false);
     this.startNowTimer();
     void this.initializePage();
   }
@@ -347,6 +358,21 @@ export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
       this.eventContext.load(this.id(), { force: true }),
       this.reloadInvitations(),
     ]);
+  }
+
+  onContentScroll(event: ScrollCustomEvent): void {
+    const { scrollTop } = event.detail;
+    const delta = scrollTop - this.lastScrollTop;
+    if (scrollTop <= FAB_ALWAYS_VISIBLE_TOP) {
+      this.fabHidden.set(false);
+    } else if (Math.abs(delta) > FAB_SCROLL_THRESHOLD) {
+      this.fabHidden.set(delta > 0);
+    } else {
+      // La posición de referencia no avanza: un arrastre lento llega con pasos de pocos px
+      // y debe sumar hasta pasar el umbral.
+      return;
+    }
+    this.lastScrollTop = scrollTop;
   }
 
   onSearchInput(event: SearchbarCustomEvent): void {
@@ -437,7 +463,7 @@ export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
     }
     if (!currentEvent) {
       await this.invitationActions.showError(
-        new Error(
+        new UserError(
           this.eventContext.error() ?? 'No pudimos cargar la información. Inténtalo de nuevo.',
         ),
       );
@@ -530,10 +556,7 @@ export class InvitationListPage implements ViewWillEnter, ViewWillLeave {
       this.error.set(null);
       this.hasLoadedOnce = true;
     } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : 'No pudimos cargar las invitaciones. Inténtalo de nuevo.';
+      const message = userMessage(err, 'No pudimos cargar las invitaciones. Inténtalo de nuevo.');
       if (!this.hasLoadedOnce) {
         this.error.set(message);
       } else {
