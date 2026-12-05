@@ -6,6 +6,7 @@ import {
   ArrivalStoreService,
   AuthService,
   EventsRepository,
+  ThemeService,
 } from '../../../core';
 import { EventListPage } from './event-list.page';
 
@@ -87,6 +88,61 @@ describe('EventListPage', () => {
       fixture.detectChanges();
       const greeting = fixture.nativeElement.querySelector('h1.event-list__greeting');
       expect(greeting?.textContent?.trim()).toBe('Hola');
+    });
+  });
+
+  describe('theme', () => {
+    let theme: ThemeService;
+
+    beforeEach(() => {
+      theme = TestBed.inject(ThemeService);
+      theme.apply('baby-shower');
+    });
+
+    afterEach(() => {
+      document.documentElement.removeAttribute('data-theme');
+    });
+
+    function expectIconTheme(): void {
+      expect(document.documentElement.getAttribute('data-theme')).toBe('honey-bee');
+      expect(theme.current()).toBe('honey-bee');
+    }
+
+    it('ionViewWillEnter applies the app icon theme over a previously applied baby-shower', async () => {
+      await component.ionViewWillEnter();
+
+      expectIconTheme();
+    });
+
+    it('ionViewWillEnter applies the app icon theme again on a second entry after an event theme', async () => {
+      await component.ionViewWillEnter();
+      theme.apply('baby-shower');
+
+      await component.ionViewWillEnter();
+
+      expectIconTheme();
+    });
+
+    it('ionViewWillEnter applies the app icon theme before auth is ready', async () => {
+      mockAuth.ready.set(false);
+
+      const entering = component.ionViewWillEnter();
+
+      expectIconTheme();
+      expect(mockEventsRepo.listMine).not.toHaveBeenCalled();
+
+      mockAuth.ready.set(true);
+      await entering;
+      expect(mockEventsRepo.listMine).toHaveBeenCalledTimes(1);
+    });
+
+    it('ionViewWillEnter keeps the app icon theme when loading events fails', async () => {
+      mockEventsRepo.listMine.mockRejectedValue(new Error('Sin conexión'));
+
+      await component.ionViewWillEnter();
+
+      expect(component.error()).toBe('Sin conexión');
+      expectIconTheme();
     });
   });
 

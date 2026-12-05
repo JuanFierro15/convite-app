@@ -128,3 +128,70 @@ describe('LoginPage - Offline Arrivals Access', () => {
     expect(mockTheme.asset).toHaveBeenCalledWith('honey-bee', 'app-icon.png');
   });
 });
+
+describe('LoginPage - theme', () => {
+  let component: LoginPage;
+  let theme: ThemeService;
+  let session: ReturnType<typeof signal<unknown>>;
+
+  beforeEach(async () => {
+    session = signal<unknown>(null);
+
+    await TestBed.configureTestingModule({
+      imports: [LoginPage],
+      providers: [
+        provideRouter([]),
+        {
+          provide: AuthService,
+          useValue: {
+            ready: signal(true),
+            session,
+            lastKnownUser: vi.fn().mockResolvedValue(null),
+            signIn: vi.fn(),
+          },
+        },
+        {
+          provide: ArrivalStoreService,
+          useValue: { listSnapshots: vi.fn().mockResolvedValue([]) },
+        },
+      ],
+    }).compileComponents();
+
+    vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    theme = TestBed.inject(ThemeService);
+    theme.apply('baby-shower');
+    component = TestBed.createComponent(LoginPage).componentInstance;
+  });
+
+  afterEach(() => {
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  function expectIconTheme(): void {
+    expect(document.documentElement.getAttribute('data-theme')).toBe('honey-bee');
+    expect(theme.current()).toBe('honey-bee');
+  }
+
+  it('ionViewWillEnter applies the app icon theme over a previously applied baby-shower', async () => {
+    await component.ionViewWillEnter();
+
+    expectIconTheme();
+  });
+
+  it('ionViewWillEnter applies the app icon theme again on a second entry after an event theme', async () => {
+    await component.ionViewWillEnter();
+    theme.apply('baby-shower');
+
+    await component.ionViewWillEnter();
+
+    expectIconTheme();
+  });
+
+  it('ionViewWillEnter applies the app icon theme when it redirects because of an active session', async () => {
+    session.set({ user: { id: 'user-test-1' } });
+
+    await component.ionViewWillEnter();
+
+    expectIconTheme();
+  });
+});
