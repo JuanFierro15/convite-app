@@ -13,3 +13,4 @@ export { PaginationComponent } from './components/pagination/pagination.componen
 export { RsvpLogItemComponent } from './components/rsvp-log-item/rsvp-log-item.component';
 export { CameraPermissionNoticeComponent } from './components/camera-permission-notice/camera-permission-notice.component';
 export { CopInputDirective } from './directives/cop-input.directive';
+export { ScrollHintDirective } from './directives/scroll-hint.directive';

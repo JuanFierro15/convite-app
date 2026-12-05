@@ -55,8 +55,7 @@ import {
   RealtimeService,
   paginate,
 } from '../../../core';
-import { EmptyStateComponent, PaginationComponent } from '../../../shared';
-import { ScrollHintDirective } from '../../../shared/directives/scroll-hint.directive';
+import { EmptyStateComponent, PaginationComponent, ScrollHintDirective } from '../../../shared';
 import { GiftFormComponent } from '../formulario/gift-form.component';
 
 export const GIFTS_PAGE_SIZE = 6;

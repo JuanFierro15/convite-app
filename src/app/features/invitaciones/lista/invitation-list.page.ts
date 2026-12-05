@@ -67,8 +67,12 @@ import {
   UserError,
   userMessage,
 } from '../../../core';
-import { EmptyStateComponent, PaginationComponent, StatusBadgeComponent } from '../../../shared';
-import { ScrollHintDirective } from '../../../shared/directives/scroll-hint.directive';
+import {
+  EmptyStateComponent,
+  PaginationComponent,
+  ScrollHintDirective,
+  StatusBadgeComponent,
+} from '../../../shared';
 import { createDiscardGuard } from '../formulario/discard-guard';
 import { InvitationFormComponent } from '../formulario/invitation-form.component';
 import { InvitationActionsService } from '../invitation-actions.service';
