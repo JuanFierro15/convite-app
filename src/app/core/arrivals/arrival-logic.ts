@@ -1,8 +1,8 @@
-import { Rsvp } from '../models/events';
+import { InvitationStatus, Rsvp } from '../models/events';
 import { ArrivalCounts, arrivalCounts } from '../utils/arrival-counts';
 import { formatTime } from '../utils/dates';
 import { normalizeInvitationCode } from '../utils/invitation-code';
-import { normalizeRsvp } from '../utils/invitation-status';
+import { invitationStatus, normalizeRsvp, rsvpCounts } from '../utils/invitation-status';
 import { normalizeSearchText } from '../utils/text';
 import {
   ArrivalGuestView,
@@ -19,11 +19,12 @@ export const ARRIVAL_RSVP_LABELS: Readonly<Record<Rsvp, string>> = {
   pending: 'Sin respuesta',
 };
 
-export type ArrivalRsvpSummaryTone = 'pending' | 'accepted' | 'declined' | 'partial';
+export type ArrivalRsvpSummaryTone = InvitationStatus;
 
 export interface ArrivalRsvpSummary {
   tone: ArrivalRsvpSummaryTone;
-  text: string;
+  /** Conteo de confirmadas; solo existe en una respuesta parcial. */
+  text: string | null;
   accepted: number;
   total: number;
 }
@@ -31,52 +32,15 @@ export interface ArrivalRsvpSummary {
 export function arrivalRsvpSummary(
   guests: readonly { rsvp: Rsvp | string | null | undefined }[],
 ): ArrivalRsvpSummary {
-  const total = guests.length;
-  let accepted = 0;
-  let declined = 0;
-  let pending = 0;
-
-  for (const guest of guests) {
-    const rsvp = normalizeRsvp(guest?.rsvp);
-    if (rsvp === 'accepted') {
-      accepted += 1;
-    } else if (rsvp === 'declined') {
-      declined += 1;
-    } else {
-      pending += 1;
-    }
-  }
-
-  if (total === 0 || pending === total) {
-    return {
-      tone: 'pending',
-      text: 'Sin respuesta',
-      accepted,
-      total,
-    };
-  }
-
-  if (declined === total) {
-    return {
-      tone: 'declined',
-      text: total === 1 ? 'No asistirá' : 'No asistirán',
-      accepted,
-      total,
-    };
-  }
-
-  if (accepted === total) {
-    return {
-      tone: 'accepted',
-      text: total === 1 ? 'Confirmó' : `Confirmaron ${total} de ${total}`,
-      accepted,
-      total,
-    };
-  }
+  // La copia sin conexión puede traer rsvp nulo.
+  const normalized = guests.map((guest) => ({ rsvp: normalizeRsvp(guest?.rsvp) }));
+  const tone = invitationStatus(normalized);
+  const { accepted, total } = rsvpCounts(normalized);
+  const verb = accepted === 1 ? 'confirmó' : 'confirmaron';
 
   return {
-    tone: 'partial',
-    text: `Confirmaron ${accepted} de ${total}`,
+    tone,
+    text: tone === 'partial' ? `${accepted} de ${total} ${verb}` : null,
     accepted,
     total,
   };

@@ -6,6 +6,7 @@ import {
   ArrivalGuestView,
   ArrivalInvitationView,
   ArrivalSessionService,
+  Rsvp,
 } from '../../../core';
 import { ArrivalGroupComponent } from './arrival-group.component';
 
@@ -73,6 +74,57 @@ describe('ArrivalGroupComponent', () => {
     totalCount: 4,
     queuedCount: 0,
   };
+
+  function groupOf(responses: Rsvp[]): ArrivalInvitationView {
+    const guests: ArrivalGuestView[] = responses.map((rsvp, index) => ({
+      id: `g-${index + 1}`,
+      full_name: `Persona ${index + 1}`,
+      rsvp,
+      arrivedAt: null,
+      synced: true,
+    }));
+    return { ...sampleInvitation, guests, arrivedCount: 0, totalCount: guests.length };
+  }
+
+  function individualOf(arrivedAt: string | null): ArrivalInvitationView {
+    return {
+      ...sampleInvitation,
+      id: 'inv-ind',
+      group_name: 'Persona Ejemplo',
+      kind: 'individual',
+      guests: [
+        { id: 'guest-ind', full_name: 'Persona Ejemplo', rsvp: 'accepted', arrivedAt, synced: true },
+      ],
+      arrivedCount: arrivedAt ? 1 : 0,
+      totalCount: 1,
+    };
+  }
+
+  async function showInvitation(invitation: ArrivalInvitationView): Promise<void> {
+    mockSession.invitations.set([invitation]);
+    component.invitationId = invitation.id;
+    fixture.detectChanges();
+    await fixture.whenStable();
+  }
+
+  function summaryBadgeText(): string | undefined {
+    return fixture.nativeElement
+      .querySelector('.rsvp-summary app-status-badge')
+      ?.textContent?.trim();
+  }
+
+  function summaryCount(): HTMLElement | null {
+    return fixture.nativeElement.querySelector('.rsvp-summary__count');
+  }
+
+  function rowBadgeTexts(): (string | undefined)[] {
+    return Array.from(
+      fixture.nativeElement.querySelectorAll(
+        '.guest-item app-status-badge',
+      ) as NodeListOf<HTMLElement>,
+      (el) => el.textContent?.trim(),
+    );
+  }
 
   beforeEach(async () => {
     mockSession = {
@@ -407,8 +459,8 @@ describe('ArrivalGroupComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    const summaryEl = fixture.nativeElement.querySelector('.rsvp-summary');
-    expect(summaryEl?.textContent).toContain('Sin respuesta');
+    expect(summaryBadgeText()).toBe('Sin respuesta');
+    expect(summaryCount()).toBeNull();
 
     const guestBadges = fixture.nativeElement.querySelectorAll('.guest-item app-status-badge');
     expect(guestBadges.length).toBe(2);
@@ -417,7 +469,7 @@ describe('ArrivalGroupComponent', () => {
     }
   });
 
-  it('renders "Confirmaron 3 de 3" in summary and "Confirmó" per guest when all are accepted', async () => {
+  it('renders "Confirmada" in summary and "Confirmó" per guest when all are accepted', async () => {
     const acceptedGuests: ArrivalGuestView[] = [
       { id: 'g-1', full_name: 'Persona Uno', rsvp: 'accepted', arrivedAt: null, synced: true },
       { id: 'g-2', full_name: 'Persona Dos', rsvp: 'accepted', arrivedAt: null, synced: true },
@@ -430,8 +482,8 @@ describe('ArrivalGroupComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    const summaryEl = fixture.nativeElement.querySelector('.rsvp-summary');
-    expect(summaryEl?.textContent).toContain('Confirmaron 3 de 3');
+    expect(summaryBadgeText()).toBe('Confirmada');
+    expect(summaryCount()).toBeNull();
 
     const guestBadges = fixture.nativeElement.querySelectorAll('.guest-item app-status-badge');
     expect(guestBadges.length).toBe(3);
@@ -440,43 +492,101 @@ describe('ArrivalGroupComponent', () => {
     }
   });
 
-  it('renders "No asistirán" in summary and "No asistirá" per guest when all are declined', async () => {
-    const declinedGuests: ArrivalGuestView[] = [
-      { id: 'g-1', full_name: 'Persona Uno', rsvp: 'declined', arrivedAt: null, synced: true },
-      { id: 'g-2', full_name: 'Persona Dos', rsvp: 'declined', arrivedAt: null, synced: true },
-    ];
-    mockSession.invitations.set([
-      { ...sampleInvitation, id: 'inv-all-dec', guests: declinedGuests, arrivedCount: 0, totalCount: 2 },
-    ]);
-    component.invitationId = 'inv-all-dec';
-    fixture.detectChanges();
-    await fixture.whenStable();
+  it('renders "Sin respuesta" in summary and per guest when all three are pending', async () => {
+    await showInvitation(groupOf(['pending', 'pending', 'pending']));
 
-    const summaryEl = fixture.nativeElement.querySelector('.rsvp-summary');
-    expect(summaryEl?.textContent).toContain('No asistirán');
-
-    const guestBadges = fixture.nativeElement.querySelectorAll('.guest-item app-status-badge');
-    expect(guestBadges.length).toBe(2);
-    for (const badge of guestBadges) {
-      expect(badge.textContent).toContain('No asistirá');
-    }
+    expect(summaryBadgeText()).toBe('Sin respuesta');
+    expect(summaryCount()).toBeNull();
+    expect(rowBadgeTexts()).toEqual(['Sin respuesta', 'Sin respuesta', 'Sin respuesta']);
   });
 
-  it('renders "Confirmaron X de N" in summary for mixed responses', async () => {
-    const mixedGuests: ArrivalGuestView[] = [
-      { id: 'g-1', full_name: 'Persona Uno', rsvp: 'accepted', arrivedAt: null, synced: true },
-      { id: 'g-2', full_name: 'Persona Dos', rsvp: 'pending', arrivedAt: null, synced: true },
-      { id: 'g-3', full_name: 'Persona Tres', rsvp: 'declined', arrivedAt: null, synced: true },
-    ];
-    mockSession.invitations.set([
-      { ...sampleInvitation, id: 'inv-mixed', guests: mixedGuests, arrivedCount: 0, totalCount: 3 },
-    ]);
-    component.invitationId = 'inv-mixed';
+  it('renders "No asistirá" in summary and per guest when all three are declined', async () => {
+    await showInvitation(groupOf(['declined', 'declined', 'declined']));
+
+    expect(summaryBadgeText()).toBe('No asistirá');
+    expect(summaryCount()).toBeNull();
+    expect(fixture.nativeElement.textContent).not.toContain('No asistirán');
+    expect(rowBadgeTexts()).toEqual(['No asistirá', 'No asistirá', 'No asistirá']);
+  });
+
+  it.each([
+    [['accepted', 'accepted', 'pending'], '2 de 3 confirmaron'],
+    [['pending', 'declined', 'accepted'], '1 de 3 confirmó'],
+    [['declined', 'pending'], '0 de 2 confirmaron'],
+  ] as [Rsvp[], string][])('renders "Parcial" with its count for %j', async (responses, count) => {
+    await showInvitation(groupOf(responses));
+
+    expect(summaryBadgeText()).toBe('Parcial');
+    expect(summaryCount()?.textContent?.trim()).toBe(count);
+    const badge = fixture.nativeElement.querySelector('.rsvp-summary app-status-badge');
+    expect(badge.compareDocumentPosition(summaryCount()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('removes the count when the invitation stops being partial', async () => {
+    await showInvitation(groupOf(['accepted', 'pending']));
+    expect(summaryCount()).not.toBeNull();
+
+    mockSession.invitations.set([groupOf(['accepted', 'accepted'])]);
     fixture.detectChanges();
     await fixture.whenStable();
 
-    const summaryEl = fixture.nativeElement.querySelector('.rsvp-summary');
-    expect(summaryEl?.textContent).toContain('Confirmaron 1 de 3');
+    expect(summaryBadgeText()).toBe('Confirmada');
+    expect(summaryCount()).toBeNull();
+  });
+
+  it('keeps name and per guest label on every row of a group, up to the last one', async () => {
+    await showInvitation(groupOf(['accepted', 'pending', 'declined']));
+
+    const names = Array.from(
+      fixture.nativeElement.querySelectorAll('.guest-item .guest-name') as NodeListOf<HTMLElement>,
+      (el) => el.textContent?.trim(),
+    );
+    expect(names).toEqual(['Persona 1', 'Persona 2', 'Persona 3']);
+    expect(rowBadgeTexts()).toEqual(['Confirmó', 'Sin respuesta', 'No asistirá']);
+  });
+
+  it('hides name and per guest badge on an individual invitation but keeps the checkbox', async () => {
+    await showInvitation(individualOf(null));
+
+    const root = fixture.nativeElement as HTMLElement;
+    expect(root.querySelector('.guest-name')).toBeNull();
+    expect(root.querySelector('.guest-item app-status-badge')).toBeNull();
+    expect(root.querySelector('.group-name')?.textContent?.trim()).toBe('Persona Ejemplo');
+    expect(root.querySelector('ion-checkbox')?.getAttribute('aria-label')).toBe(
+      'Registrar llegada de Persona Ejemplo',
+    );
+    expect(summaryBadgeText()).toBe('Confirmada');
+  });
+
+  it('shows only the arrival time on an arrived individual invitation', async () => {
+    await showInvitation(individualOf('2026-11-29T15:30:00-05:00'));
+
+    const row = fixture.nativeElement.querySelector('.guest-item') as HTMLElement;
+    expect(row.textContent).toContain('Llegó a las');
+    expect(row.querySelector('.guest-name')).toBeNull();
+    expect(row.querySelector('app-status-badge')).toBeNull();
+    expect(row.querySelector('.undo-button')).not.toBeNull();
+  });
+
+  it('toggles and registers an individual guest by touching the row', async () => {
+    // La selección inicial se calcula una vez por hoja: se necesita una hoja nueva.
+    mockSession.invitations.set([individualOf(null)]);
+    fixture = TestBed.createComponent(ArrivalGroupComponent);
+    component = fixture.componentInstance;
+    component.invitationId = 'inv-ind';
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const content = fixture.nativeElement.querySelector('.guest-item__content') as HTMLElement;
+    expect(component.selectedGuestIds()).toEqual(['guest-ind']);
+
+    content.click();
+    expect(component.selectedGuestIds()).toEqual([]);
+
+    content.click();
+    expect(component.selectedGuestIds()).toEqual(['guest-ind']);
+
+    await component.onRegister();
+    expect(mockSession.register).toHaveBeenCalledWith('inv-ind', ['guest-ind']);
   });
 
   it('handles offline scan with null rsvp in cache: shows Sin respuesta, does not preselect, and confirms with proper message', async () => {
