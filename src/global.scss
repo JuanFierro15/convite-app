@@ -230,3 +230,34 @@ ion-alert.convite-alert {
   }
 }
 
+
+/*
+ * Pista de que un contenedor con desplazamiento horizontal tiene más contenido:
+ * desvanece el borde por donde sigue. Las clases las pone appScrollHint.
+ */
+.scroll-hint--end {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 32px), transparent);
+}
+
+.scroll-hint--start {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 32px);
+  mask-image: linear-gradient(to right, transparent, black 32px);
+}
+
+.scroll-hint--start.scroll-hint--end {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 32px,
+    black calc(100% - 32px),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 32px,
+    black calc(100% - 32px),
+    transparent
+  );
+}

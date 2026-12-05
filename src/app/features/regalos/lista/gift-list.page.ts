@@ -56,6 +56,7 @@ import {
   paginate,
 } from '../../../core';
 import { EmptyStateComponent, PaginationComponent } from '../../../shared';
+import { ScrollHintDirective } from '../../../shared/directives/scroll-hint.directive';
 import { GiftFormComponent } from '../formulario/gift-form.component';
 
 export const GIFTS_PAGE_SIZE = 6;
@@ -88,6 +89,7 @@ export type GiftGroup = 'repeatable' | 'free' | 'unique' | 'suggestion' | 'envel
     IonSpinner,
     EmptyStateComponent,
     PaginationComponent,
+    ScrollHintDirective,
   ],
 })
 export class GiftListPage implements ViewWillEnter {

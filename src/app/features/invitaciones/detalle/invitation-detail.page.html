@@ -35,7 +35,12 @@
 <ion-content>
   @if (loading()) {
     <div class="loading-container">
-      <ion-spinner name="crescent" color="primary"></ion-spinner>
+      <ion-spinner
+        name="crescent"
+        color="primary"
+        role="status"
+        aria-label="Cargando"
+      ></ion-spinner>
     </div>
   } @else if (error(); as errorMsg) {
     <app-empty-state

@@ -11,6 +11,7 @@ import {
   InvitationWithGuests,
   InvitationsRepository,
   RealtimeService,
+  UserError,
 } from '../../../core';
 import { InvitationActionsService } from '../invitation-actions.service';
 import { InvitationFormComponent } from '../formulario/invitation-form.component';
@@ -320,5 +321,32 @@ describe('InvitationDetailPage', () => {
         'Tanda: Primera tanda · responde hasta el 15 de noviembre',
       );
     });
+  });
+
+  it.each([
+    ['un UserError', new UserError('Esta invitación ya no existe.'), 'Esta invitación ya no existe.'],
+    [
+      'un Error común',
+      new Error('permission denied for table invitations'),
+      'No pudimos cargar la invitación. Inténtalo de nuevo.',
+    ],
+  ])('al fallar la carga con %s muestra el mensaje que corresponde', async (_caso, err, text) => {
+    mockInvitationsRepo.get.mockRejectedValue(err);
+
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(component.error()).toBe(text);
+  });
+
+  it('el spinner de carga de la página se anuncia', () => {
+    component.loading.set(true);
+    fixture.detectChanges();
+
+    const spinner = (fixture.nativeElement as HTMLElement).querySelector(
+      '.loading-container ion-spinner',
+    );
+    expect(spinner?.getAttribute('aria-label')).toBe('Cargando');
   });
 });
