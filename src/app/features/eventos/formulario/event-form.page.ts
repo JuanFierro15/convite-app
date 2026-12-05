@@ -42,6 +42,7 @@ import {
 import { addIcons } from 'ionicons';
 import { addOutline, createOutline, trashOutline } from 'ionicons/icons';
 import {
+  BudgetRepository,
   DEFAULT_THEME,
   EVENT_TYPE_OPTIONS,
   EventContextService,
@@ -66,6 +67,11 @@ import {
 } from '../../../core';
 import { CopInputDirective, EmptyStateComponent, ThemePickerComponent } from '../../../shared';
 import { BatchFormComponent } from './batch-form.component';
+
+const BUDGET_NOT_SAVED_ON_UPDATE =
+  'Guardamos el evento, pero no el presupuesto. Inténtalo de nuevo.';
+const BUDGET_NOT_SAVED_ON_CREATE =
+  'El evento se creó, pero no el presupuesto. Defínelo en Editar evento.';
 
 function requiredTrimmedValidator(
   control: AbstractControl<string>,
@@ -160,6 +166,7 @@ export class EventFormPage implements ViewWillEnter {
   private readonly fb = inject(FormBuilder);
   private readonly eventContext = inject(EventContextService);
   private readonly eventsRepo = inject(EventsRepository);
+  private readonly budgetRepo = inject(BudgetRepository);
   private readonly batchesRepo = inject(InvitationBatchesRepository);
   private readonly themeService = inject(ThemeService);
   private readonly router = inject(Router);
@@ -178,6 +185,7 @@ export class EventFormPage implements ViewWillEnter {
   readonly submitting = signal<boolean>(false);
   readonly deletingBatchId = signal<string | null>(null);
   private openingBatch = false;
+  private loadedBudget: number | null = null;
 
   readonly isEditMode = computed<boolean>(() => Boolean(this.id()));
   readonly batches = this.eventContext.batches;
@@ -363,22 +371,35 @@ export class EventFormPage implements ViewWillEnter {
       map_url: toNullableText(raw.map_url),
       welcome_message: toNullableText(raw.welcome_message),
       rsvp_deadline: endOfDayBogota(raw.rsvp_deadline),
-      budget_cop: toNullableBudget(raw.budget_cop),
     };
+    const budget = toNullableBudget(raw.budget_cop);
 
     try {
       const eventId = this.id();
       if (eventId) {
         await this.eventsRepo.update(eventId, payload);
         await this.eventContext.load(eventId, { force: true });
+        if (budget !== this.loadedBudget) {
+          if (!(await this.trySetBudget(eventId, budget))) {
+            await this.showErrorToast(BUDGET_NOT_SAVED_ON_UPDATE);
+            return;
+          }
+          this.loadedBudget = budget;
+        }
         await this.router.navigate(['/eventos', eventId, 'panel'], {
           replaceUrl: true,
         });
       } else {
         const created = await this.eventsRepo.create(payload);
+        // El evento ya existe: un fallo del presupuesto no puede dejar el formulario
+        // abierto, porque reintentar crearía otro evento.
+        const budgetSaved = budget === null || (await this.trySetBudget(created.id, budget));
         await this.router.navigate(['/eventos', created.id, 'panel'], {
           replaceUrl: true,
         });
+        if (!budgetSaved) {
+          await this.showErrorToast(BUDGET_NOT_SAVED_ON_CREATE);
+        }
       }
     } catch (err) {
       const message =
@@ -391,7 +412,17 @@ export class EventFormPage implements ViewWillEnter {
     }
   }
 
+  private async trySetBudget(eventId: string, budget: number | null): Promise<boolean> {
+    try {
+      await this.budgetRepo.setBudget(eventId, budget);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private resetForCreate(): void {
+    this.loadedBudget = null;
     this.loading.set(false);
     this.loadError.set(null);
     this.form.reset({
@@ -433,6 +464,10 @@ export class EventFormPage implements ViewWillEnter {
         return;
       }
 
+      // Sin el presupuesto cargado no se muestra el formulario: guardarlo vacío lo borraría.
+      const budget = await this.budgetRepo.getBudget(eventId);
+      this.loadedBudget = budget;
+
       const resolvedTheme: ThemeId = this.themeService.apply(
         currentEvent.theme_id,
       );
@@ -449,11 +484,7 @@ export class EventFormPage implements ViewWillEnter {
         map_url: currentEvent.map_url ?? '',
         welcome_message: currentEvent.welcome_message ?? '',
         rsvp_deadline: toBogotaDateInput(currentEvent.rsvp_deadline),
-        budget_cop:
-          currentEvent.budget_cop !== null &&
-          currentEvent.budget_cop !== undefined
-            ? formatCopInput(String(currentEvent.budget_cop)).value
-            : '',
+        budget_cop: budget !== null ? formatCopInput(String(budget)).value : '',
       });
     } catch (err) {
       const message =

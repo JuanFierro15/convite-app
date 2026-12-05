@@ -37,7 +37,6 @@ const mockEvent: EventRow = {
   map_url: null,
   welcome_message: null,
   rsvp_deadline: '2026-11-15T23:59:59-05:00',
-  budget_cop: null,
   team_id: null,
   created_at: '2026-10-01T00:00:00-05:00',
   updated_at: '2026-10-01T00:00:00-05:00',
@@ -107,6 +106,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     attendanceFor: ReturnType<typeof vi.fn>;
   };
   let mockBudgetRepo: {
+    getBudget: ReturnType<typeof vi.fn>;
     committedTotal: ReturnType<typeof vi.fn>;
   };
   let mockArrivalSession: {
@@ -143,6 +143,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       attendanceFor: vi.fn().mockResolvedValue(mockAttendance),
     };
     mockBudgetRepo = {
+      getBudget: vi.fn().mockResolvedValue(null),
       committedTotal: vi.fn().mockResolvedValue(0),
     };
     mockArrivalSession = {
@@ -307,10 +308,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
   it('renders budget card with link to presupuesto and "Van $ X de $ Y" for owner with budget', async () => {
     mockEventContext.isOwner.set(true);
-    mockEventContext.event.set({
-      ...mockEvent,
-      budget_cop: 5_000_000,
-    });
+    mockBudgetRepo.getBudget.mockResolvedValue(5_000_000);
     mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
 
     component.ionViewWillEnter();
@@ -342,10 +340,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
   it('renders "Van $ X en gastos" summary when owner has no defined budget', async () => {
     mockEventContext.isOwner.set(true);
-    mockEventContext.event.set({
-      ...mockEvent,
-      budget_cop: null,
-    });
+    mockBudgetRepo.getBudget.mockResolvedValue(null);
     mockBudgetRepo.committedTotal.mockResolvedValue(1_800_000);
 
     component.ionViewWillEnter();
@@ -460,6 +455,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
     expect(mockTasksRepo.list).toHaveBeenCalledWith('event-123');
     expect(mockBudgetRepo.committedTotal).not.toHaveBeenCalled();
+    expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
   });
 
   it('renders tasks card without summary and without error toast if list fails', async () => {
@@ -566,16 +562,14 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
   it('does not render budget card or mentions and never calls committedTotal for helpers', async () => {
     mockEventContext.isOwner.set(false);
-    mockEventContext.event.set({
-      ...mockEvent,
-      budget_cop: 5_000_000,
-    });
+    mockBudgetRepo.getBudget.mockResolvedValue(5_000_000);
 
     component.ionViewWillEnter();
     await fixture.whenStable();
     fixture.detectChanges();
 
     expect(mockBudgetRepo.committedTotal).not.toHaveBeenCalled();
+    expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
     const domText = fixture.nativeElement.textContent ?? '';
     expect(domText).not.toContain('Presupuesto');
     expect(domText).not.toContain('5.000.000');
@@ -603,6 +597,40 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     expect(budgetElement).toBeTruthy();
     expect(budgetElement?.nativeElement.querySelector('.access-card__summary')).toBeNull();
     expect(toastSpy).not.toHaveBeenCalled();
+  });
+
+  it('renders budget card without summary and without error toast if getBudget fails', async () => {
+    mockBudgetRepo.getBudget.mockRejectedValue(new Error('Fetch failed'));
+    mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
+    const toastSpy = vi.spyOn(TestBed.inject(ToastController), 'create');
+
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-123');
+    expect(component.budgetSummaryText()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Presupuesto y gastos');
+    expect(toastSpy).not.toHaveBeenCalled();
+  });
+
+  it('pide committedTotal sin esperar a que responda getBudget', async () => {
+    let resolveBudget: (value: number) => void = () => {};
+    mockBudgetRepo.getBudget.mockReturnValue(
+      new Promise<number>((resolve) => {
+        resolveBudget = resolve;
+      }),
+    );
+    mockBudgetRepo.committedTotal.mockResolvedValue(100);
+
+    component.ionViewWillEnter();
+    await vi.waitFor(() => expect(mockBudgetRepo.committedTotal).toHaveBeenCalledTimes(1));
+    expect(component.budgetSummaryText()).toBeNull();
+
+    resolveBudget(0);
+    await vi.waitFor(() =>
+      expect(component.budgetSummaryText()).toBe(`Van ${formatCop(100)} de ${formatCop(0)}`),
+    );
   });
 
   it('resets budgetSummaryText and tasksSummaryText to null when changing event on enter', async () => {
