@@ -158,7 +158,6 @@ describe('ExpenseDetailPage', () => {
         starts_at: '2026-11-29T15:00:00-05:00',
         theme_id: 'baby-shower',
         team_id: 'team-1',
-        budget_cop: 1000000,
         venue_name: null,
         venue_address: null,
         city: 'Neiva',

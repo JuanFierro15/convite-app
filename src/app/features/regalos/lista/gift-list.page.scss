@@ -105,6 +105,7 @@ ion-segment-button {
 .gift-card__name {
   margin: 0;
   color: var(--ion-text-color);
+  text-wrap: balance;
 }
 
 .gift-card__category {
@@ -123,7 +124,10 @@ ion-segment-button {
 }
 
 .options-button {
-  margin: calc(var(--space-xs) * -1) calc(var(--space-sm) * -1) 0 0;
+  min-width: 44px;
+  min-height: 44px;
+  // Los 2px extra compensan el ancho ganado para que el ícono no se mueva.
+  margin: calc(var(--space-xs) * -1) calc((var(--space-sm) + 2px) * -1) 0 0;
 }
 
 .gift-card__meta {

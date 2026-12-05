@@ -15,12 +15,14 @@ import {
   SupabaseService,
   TeamProfilesRepository,
   ThemeService,
+  UserError,
   authGuard,
   guestErrorMessage,
   isConnectionError,
   roleGuard,
   toGuestApiError,
   toUserError,
+  userMessage,
 } from '../index';
 
 describe('core exports and error translation', () => {
@@ -307,6 +309,29 @@ describe('core exports and error translation', () => {
       const writeErr = toGuestApiError({ message: 'some_db_failure' });
       expect(writeErr.code).toBe('some_db_failure');
       expect(writeErr.message).toBe('No pudimos guardar el cambio. Inténtalo de nuevo.');
+    });
+  });
+
+  describe('UserError y userMessage', () => {
+    it.each([
+      ['conexión', { message: 'Failed to fetch' }],
+      ['código conocido', { message: 'task_not_found' }],
+      ['error desconocido', { message: 'duplicate key value' }],
+      ['un valor nulo', null],
+    ])('toUserError devuelve un UserError con %s', (_caso, source) => {
+      const result = toUserError(source);
+
+      expect(result).toBeInstanceOf(UserError);
+      expect(result).toBeInstanceOf(Error);
+      expect(result.name).toBe('UserError');
+      expect(userMessage(result, 'genérico')).toBe(result.message);
+    });
+
+    it('userMessage usa el texto de respaldo si no es un UserError', () => {
+      expect(userMessage(new Error('interno'), 'genérico')).toBe('genérico');
+      expect(userMessage({ name: 'UserError', message: 'falso' }, 'genérico')).toBe('genérico');
+      expect(userMessage('texto', 'genérico')).toBe('genérico');
+      expect(userMessage(undefined, 'genérico')).toBe('genérico');
     });
   });
 });

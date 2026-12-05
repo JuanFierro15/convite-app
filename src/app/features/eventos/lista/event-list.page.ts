@@ -28,6 +28,7 @@ import { addIcons } from 'ionicons';
 import { addOutline, ellipsisVerticalOutline, logOutOutline } from 'ionicons/icons';
 import { filter, firstValueFrom } from 'rxjs';
 import {
+  APP_ICON_THEME,
   ArrivalStoreService,
   AuthService,
   EventRow,
@@ -102,7 +103,7 @@ export class EventListPage implements ViewWillEnter {
   }
 
   async ionViewWillEnter(): Promise<void> {
-    this.theme.apply(null);
+    this.theme.apply(APP_ICON_THEME);
 
     if (!this.auth.ready()) {
       await firstValueFrom(this.authReady$.pipe(filter((ready) => ready)));

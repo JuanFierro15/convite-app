@@ -111,13 +111,17 @@
               <div class="guest-row-wrapper" [formGroupName]="i">
                 <ion-item lines="none" class="guest-item">
                   <ion-reorder slot="start"></ion-reorder>
-                  <ion-input
-                    aria-label="Nombre de la persona"
-                    fill="outline"
-                    formControlName="full_name"
-                    maxlength="120"
-                    placeholder="Nombre completo"
-                  ></ion-input>
+                  <!-- ion-input copia aria-label al campo nativo solo al crearse:
+                       si cambia la posición hay que volver a crearlo. -->
+                  @for (position of [i]; track position) {
+                    <ion-input
+                      [attr.aria-label]="'Nombre de la persona ' + (i + 1)"
+                      fill="outline"
+                      formControlName="full_name"
+                      maxlength="120"
+                      placeholder="Nombre completo"
+                    ></ion-input>
+                  }
                   <ion-button
                     slot="end"
                     type="button"

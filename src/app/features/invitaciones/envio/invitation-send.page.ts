@@ -38,6 +38,8 @@ import {
   isConfirmedInvitation,
   isReminderRecipient,
   latestBatchId,
+  UserError,
+  userMessage,
 } from '../../../core';
 import { EmptyStateComponent } from '../../../shared';
 import { InvitationActionsService } from '../invitation-actions.service';
@@ -354,7 +356,7 @@ export class InvitationSendPage implements ViewWillEnter {
       }
       if (!event) {
         await this.invitationActions.showError(
-          new Error(
+          new UserError(
             this.eventContext.error() ?? 'No pudimos cargar la información. Inténtalo de nuevo.',
           ),
           'invitation-send-footer',
@@ -521,10 +523,7 @@ export class InvitationSendPage implements ViewWillEnter {
       this.error.set(null);
       this.hasLoadedOnce = true;
     } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : 'No pudimos cargar las invitaciones. Inténtalo de nuevo.';
+      const message = userMessage(err, 'No pudimos cargar las invitaciones. Inténtalo de nuevo.');
       this.error.set(message);
     } finally {
       this.loading.set(false);

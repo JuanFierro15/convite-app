@@ -311,6 +311,32 @@ export class BudgetRepository {
     return (data ?? []).reduce((sum, row) => sum + row.amount_cop, 0);
   }
 
+  async getBudget(eventId: string): Promise<number | null> {
+    const { data, error } = await this.supabase.client
+      .from('event_budgets')
+      .select('budget_cop')
+      .eq('event_id', eventId)
+      .maybeSingle();
+
+    if (error) {
+      throw toUserError(error, LOAD_ERROR_MESSAGE);
+    }
+
+    return data?.budget_cop ?? null;
+  }
+
+  async setBudget(eventId: string, budget: number | null): Promise<void> {
+    const table = this.supabase.client.from('event_budgets');
+    const { error } =
+      budget === null
+        ? await table.delete().eq('event_id', eventId)
+        : await table.upsert({ event_id: eventId, budget_cop: budget }, { onConflict: 'event_id' });
+
+    if (error) {
+      throw toUserError(error);
+    }
+  }
+
   async addPayment(id: string, eventId: string, input: PaymentInput): Promise<ExpensePaymentRow> {
     const { data, error } = await this.supabase.client
       .from('expense_payments')

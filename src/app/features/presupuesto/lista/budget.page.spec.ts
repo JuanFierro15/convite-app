@@ -40,6 +40,7 @@ describe('BudgetPage', () => {
     clear: ReturnType<typeof vi.fn>;
   };
   let mockBudgetRepo: {
+    getBudget: ReturnType<typeof vi.fn>;
     listExpenses: ReturnType<typeof vi.fn>;
     listCategories: ReturnType<typeof vi.fn>;
   };
@@ -161,7 +162,6 @@ describe('BudgetPage', () => {
         starts_at: '2026-11-29T15:00:00-05:00',
         theme_id: 'baby-shower',
         team_id: 'team-1',
-        budget_cop: 1000000,
         venue_name: null,
         venue_address: null,
         city: 'Neiva',
@@ -181,6 +181,7 @@ describe('BudgetPage', () => {
     };
 
     mockBudgetRepo = {
+      getBudget: vi.fn().mockResolvedValue(1000000),
       listExpenses: vi.fn().mockResolvedValue(mockExpenses),
       listCategories: vi.fn().mockResolvedValue(mockCategories),
     };
@@ -275,10 +276,7 @@ describe('BudgetPage', () => {
   });
 
   it('sin presupuesto: no muestra disponible y muestra aviso para definirlo', async () => {
-    mockEventContext.event.set({
-      ...mockEventContext.event()!,
-      budget_cop: null,
-    });
+    mockBudgetRepo.getBudget.mockResolvedValue(null);
 
     await component.ionViewWillEnter();
     fixture.detectChanges();
@@ -298,10 +296,7 @@ describe('BudgetPage', () => {
   });
 
   it('excedido: cuando se supera el presupuesto muestra "Te pasaste por $ X"', async () => {
-    mockEventContext.event.set({
-      ...mockEventContext.event()!,
-      budget_cop: 500000, // Menor que los 650.000 comprometidos
-    });
+    mockBudgetRepo.getBudget.mockResolvedValue(500000); // Menor que los 650.000 comprometidos
 
     await component.ionViewWillEnter();
     fixture.detectChanges();
@@ -311,6 +306,55 @@ describe('BudgetPage', () => {
     const overBudgetEl = fixture.debugElement.query(By.css('.over-budget-text'));
     expect(overBudgetEl).not.toBeNull();
     expect(overBudgetEl.nativeElement.textContent).toContain(`Te pasaste por ${formatCop(150000)}`);
+  });
+
+  it('pide el presupuesto del evento de la ruta y calcula con su valor', async () => {
+    mockBudgetRepo.getBudget.mockResolvedValue(900000);
+
+    await component.ionViewWillEnter();
+
+    expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('evt-1');
+    expect(component.summary().budget).toBe(900000);
+    expect(component.summary().available).toBe(250000);
+  });
+
+  it('presupuesto 0 cuenta como definido y queda excedido', async () => {
+    mockBudgetRepo.getBudget.mockResolvedValue(0);
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.summary().budget).toBe(0);
+    expect(component.summary().overBy).toBe(650000);
+    expect(fixture.debugElement.query(By.css('.no-budget-banner'))).toBeNull();
+  });
+
+  it('si falla getBudget en la primera carga muestra el error y al reintentar lo carga', async () => {
+    mockBudgetRepo.getBudget.mockRejectedValueOnce(new Error('Falla de presupuesto'));
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.error()).toBe('Falla de presupuesto');
+    expect(component.expenses()).toEqual([]);
+    expect(fixture.debugElement.query(By.css('app-empty-state'))).not.toBeNull();
+
+    component.retryLoad();
+    await vi.waitFor(() => expect(component.summary().budget).toBe(1000000));
+    expect(component.error()).toBeNull();
+  });
+
+  it('si falla getBudget al volver a entrar avisa con un toast y conserva lo cargado', async () => {
+    await component.ionViewWillEnter();
+    mockBudgetRepo.getBudget.mockRejectedValueOnce(new Error('Falla de presupuesto'));
+
+    await component.ionViewWillEnter();
+
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Falla de presupuesto', color: 'danger' }),
+    );
+    expect(component.error()).toBeNull();
+    expect(component.summary().budget).toBe(1000000);
   });
 
   it('filtro Por pagar muestra solo gastos pendientes y abonados', async () => {
@@ -417,6 +461,7 @@ describe('BudgetPage', () => {
       replaceUrl: true,
     });
     expect(mockBudgetRepo.listExpenses).not.toHaveBeenCalled();
+    expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
   });
 
   it('error al cargar muestra app-empty-state con botón Reintentar', async () => {

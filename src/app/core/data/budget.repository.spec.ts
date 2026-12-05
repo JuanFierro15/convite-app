@@ -8,7 +8,10 @@ import {
   ExpenseRow,
   PaymentInput,
 } from '../models/budget';
+import { CONNECTION_ERROR_MESSAGE } from '../utils/messages';
 import { LOAD_ERROR_MESSAGE } from './errors';
+
+const SAVE_ERROR = 'No pudimos guardar el cambio. Inténtalo de nuevo.';
 
 describe('BudgetRepository', () => {
   let repository: BudgetRepository;
@@ -30,6 +33,86 @@ describe('BudgetRepository', () => {
     });
 
     repository = TestBed.inject(BudgetRepository);
+  });
+
+  describe('event budget', () => {
+    function mockRead(result: { data: unknown; error: unknown }) {
+      const maybeSingle = vi.fn().mockResolvedValue(result);
+      const eq = vi.fn().mockReturnValue({ maybeSingle });
+      const select = vi.fn().mockReturnValue({ eq });
+      mockSupabase.client.from.mockReturnValue({ select });
+      return { select, eq, maybeSingle };
+    }
+
+    function mockWrite(error: unknown) {
+      const upsert = vi.fn().mockResolvedValue({ error });
+      const eq = vi.fn().mockResolvedValue({ error });
+      const remove = vi.fn().mockReturnValue({ eq });
+      mockSupabase.client.from.mockReturnValue({ upsert, delete: remove });
+      return { upsert, remove, eq };
+    }
+
+    it.each([2200000, 0])('getBudget devuelve %s', async (value) => {
+      const { select, eq, maybeSingle } = mockRead({ data: { budget_cop: value }, error: null });
+
+      await expect(repository.getBudget('event-1')).resolves.toBe(value);
+
+      expect(mockSupabase.client.from).toHaveBeenCalledWith('event_budgets');
+      expect(select).toHaveBeenCalledWith('budget_cop');
+      expect(eq).toHaveBeenCalledWith('event_id', 'event-1');
+      expect(maybeSingle).toHaveBeenCalledTimes(1);
+    });
+
+    it('getBudget devuelve null si no hay fila', async () => {
+      mockRead({ data: null, error: null });
+
+      await expect(repository.getBudget('event-1')).resolves.toBeNull();
+    });
+
+    it.each([
+      ['query_failed', LOAD_ERROR_MESSAGE],
+      ['Failed to fetch', CONNECTION_ERROR_MESSAGE],
+    ])('getBudget traduce el error %s', async (raw, message) => {
+      mockRead({ data: null, error: { message: raw } });
+
+      await expect(repository.getBudget('event-1')).rejects.toMatchObject({
+        name: 'UserError',
+        message,
+      });
+    });
+
+    it.each([1500000, 0])('setBudget con %s hace upsert y no borra', async (value) => {
+      const { upsert, remove } = mockWrite(null);
+
+      await repository.setBudget('event-1', value);
+
+      expect(mockSupabase.client.from).toHaveBeenCalledWith('event_budgets');
+      expect(upsert).toHaveBeenCalledWith(
+        { event_id: 'event-1', budget_cop: value },
+        { onConflict: 'event_id' },
+      );
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('setBudget con null borra la fila del evento', async () => {
+      const { upsert, remove, eq } = mockWrite(null);
+
+      await repository.setBudget('event-1', null);
+
+      expect(mockSupabase.client.from).toHaveBeenCalledWith('event_budgets');
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect(eq).toHaveBeenCalledWith('event_id', 'event-1');
+      expect(upsert).not.toHaveBeenCalled();
+    });
+
+    it.each([100, null])('setBudget con %s traduce el error', async (value) => {
+      mockWrite({ message: 'write_failed' });
+
+      await expect(repository.setBudget('event-1', value)).rejects.toMatchObject({
+        name: 'UserError',
+        message: SAVE_ERROR,
+      });
+    });
   });
 
   describe('categories', () => {
@@ -131,7 +214,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.createCategory('cat-1', 'event-1', 'Decoración', 1),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('renameCategory trims name and updates row', async () => {
@@ -512,7 +595,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.createExpense('exp-1', 'event-1', input),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('updateExpense trims description and saves empty note as null', async () => {
@@ -681,7 +764,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.addPayment('pay-1', 'event-1', input),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('translates payment_exceeds_expense error on addPayment with toUserError', async () => {

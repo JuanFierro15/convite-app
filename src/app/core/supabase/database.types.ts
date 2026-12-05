@@ -14,6 +14,29 @@ export type Database = {
   }
   public: {
     Tables: {
+      event_budgets: {
+        Row: {
+          budget_cop: number
+          event_id: string
+        }
+        Insert: {
+          budget_cop: number
+          event_id: string
+        }
+        Update: {
+          budget_cop?: number
+          event_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "event_budgets_event_id_fkey"
+            columns: ["event_id"]
+            isOneToOne: true
+            referencedRelation: "events"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       event_members: {
         Row: {
           event_id: string
@@ -42,7 +65,6 @@ export type Database = {
       }
       events: {
         Row: {
-          budget_cop: number | null
           city: string | null
           created_at: string
           created_by: string | null
@@ -61,7 +83,6 @@ export type Database = {
           welcome_message: string | null
         }
         Insert: {
-          budget_cop?: number | null
           city?: string | null
           created_at?: string
           created_by?: string | null
@@ -80,7 +101,6 @@ export type Database = {
           welcome_message?: string | null
         }
         Update: {
-          budget_cop?: number | null
           city?: string | null
           created_at?: string
           created_by?: string | null

@@ -18,6 +18,7 @@ import {
 } from '../../../core';
 import { GiftFormComponent } from '../formulario/gift-form.component';
 import { GIFTS_PAGE_SIZE, GiftListPage } from './gift-list.page';
+import { ScrollHintDirective } from '../../../shared/directives/scroll-hint.directive';
 
 describe('GiftListPage', () => {
   beforeAll(() => {
@@ -663,5 +664,12 @@ describe('GiftListPage', () => {
       expect(prevBtn?.disabled ?? prevBtn?.hasAttribute('disabled')).toBe(true);
       expect(nextBtn?.disabled ?? nextBtn?.hasAttribute('disabled')).toBe(false);
     });
+  });
+
+  it('el filtro por tipo lleva la pista de desplazamiento', () => {
+    fixture.detectChanges();
+    const segment = fixture.debugElement.query(By.directive(ScrollHintDirective));
+
+    expect(segment.nativeElement.tagName).toBe('ION-SEGMENT');
   });
 });

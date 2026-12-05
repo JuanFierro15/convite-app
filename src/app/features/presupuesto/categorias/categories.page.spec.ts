@@ -75,7 +75,6 @@ describe('CategoriesPage', () => {
         name: 'Baby shower',
         event_type: 'baby_shower',
         honoree_name: null,
-        budget_cop: null,
         city: 'Neiva',
         venue_name: null,
         venue_address: null,

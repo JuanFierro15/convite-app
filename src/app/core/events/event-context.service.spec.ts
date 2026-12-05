@@ -23,7 +23,6 @@ function makeEvent(id: string): EventRow {
     city: 'Neiva',
     map_url: null,
     welcome_message: null,
-    budget_cop: 1000000,
     team_id: 'team-1',
     created_by: 'user-1',
     created_at: '2026-10-01T10:00:00Z',

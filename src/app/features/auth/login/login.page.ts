@@ -87,7 +87,7 @@ export class LoginPage implements ViewWillEnter {
   }
 
   async ionViewWillEnter(): Promise<void> {
-    this.theme.apply(null);
+    this.theme.apply(APP_ICON_THEME);
     this.errorMessage.set(null);
     this.offlineSnapshots.set([]);
 

@@ -37,7 +37,6 @@ export interface EventInput {
   map_url: string | null;
   welcome_message: string | null;
   rsvp_deadline: string;
-  budget_cop: number | null;
 }
 
 export interface EventAttendance {
