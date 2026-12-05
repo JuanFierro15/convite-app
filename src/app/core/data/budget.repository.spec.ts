@@ -11,6 +11,8 @@ import {
 import { CONNECTION_ERROR_MESSAGE } from '../utils/messages';
 import { LOAD_ERROR_MESSAGE } from './errors';
 
+const SAVE_ERROR = 'No pudimos guardar el cambio. Inténtalo de nuevo.';
+
 describe('BudgetRepository', () => {
   let repository: BudgetRepository;
   let mockSupabase: {
@@ -34,8 +36,6 @@ describe('BudgetRepository', () => {
   });
 
   describe('event budget', () => {
-    const SAVE_ERROR = 'No pudimos guardar el cambio. Inténtalo de nuevo.';
-
     function mockRead(result: { data: unknown; error: unknown }) {
       const maybeSingle = vi.fn().mockResolvedValue(result);
       const eq = vi.fn().mockReturnValue({ maybeSingle });
@@ -214,7 +214,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.createCategory('cat-1', 'event-1', 'Decoración', 1),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('renameCategory trims name and updates row', async () => {
@@ -595,7 +595,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.createExpense('exp-1', 'event-1', input),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('updateExpense trims description and saves empty note as null', async () => {
@@ -764,7 +764,7 @@ describe('BudgetRepository', () => {
 
       await expect(
         repository.addPayment('pay-1', 'event-1', input),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ name: 'UserError', message: SAVE_ERROR });
     });
 
     it('translates payment_exceeds_expense error on addPayment with toUserError', async () => {
