@@ -22,9 +22,9 @@
   gap: var(--space-xs);
   margin: 0;
   padding: var(--space-xs) var(--space-xs) var(--space-sm);
-  border: 2px solid var(--ion-border-color);
+  border: 0;
   border-radius: var(--radius-md);
-  background: var(--ion-card-background);
+  background: transparent;
   color: var(--ion-text-color);
   font: inherit;
   text-align: start;
@@ -40,14 +40,16 @@
     opacity: 0.6;
   }
 
-  &--selected {
-    border-color: var(--ion-color-primary);
+  &--selected .theme-card__media {
+    box-shadow: 0 0 0 2px var(--ion-color-primary);
   }
 }
 
 .theme-card__media {
   position: relative;
   display: block;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 2px var(--ion-border-color);
 }
 
 .theme-card__thumb {
