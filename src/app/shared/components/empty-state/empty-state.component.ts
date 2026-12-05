@@ -10,7 +10,7 @@ import { IllustrationComponent, IllustrationName } from '../illustration/illustr
   template: `
     <div class="empty-state">
       <div class="empty-state__illustration">
-        <app-illustration [name]="illustration()" [alt]="message()" />
+        <app-illustration [name]="illustration()" alt="" />
       </div>
       <p class="empty-state__message text-body">{{ message() }}</p>
       @if (actionLabel(); as label) {
