@@ -178,6 +178,8 @@ describe('InvitationFormComponent', () => {
 
   it('formats raw phone input live and updates status', async () => {
     component.ngOnInit();
+    component.form.controls.group_name.setValue('Familia Ejemplo');
+    component.guestsArray.at(0).controls.full_name.setValue('Persona Ejemplo');
 
     const mockNativeInput = {
       value: '3001234567',
@@ -720,6 +722,117 @@ describe('InvitationFormComponent', () => {
       component.form.controls.batch_id.setValue('batch-3');
       expect(component.hasChanges()).toBe(false);
       expect(mockGuard.hasChanges()).toBe(false);
+    });
+  });
+
+  describe('misma regla para el botón Guardar', () => {
+    function fill(...names: string[]): void {
+      component.ngOnInit();
+      component.form.controls.group_name.setValue('Familia Ejemplo');
+      component.guestsArray.at(0).controls.full_name.setValue(names[0]);
+      for (const name of names.slice(1)) {
+        component.addGuest();
+        component.guestsArray.at(component.guestsArray.length - 1).controls.full_name.setValue(name);
+      }
+    }
+
+    it('se desactiva con el nombre del grupo vacío o solo con espacios y se reactiva', () => {
+      fill('Persona Uno');
+      expect(component.isSaveDisabled()).toBe(false);
+
+      component.form.controls.group_name.setValue('');
+      expect(component.isSaveDisabled()).toBe(true);
+      component.form.controls.group_name.setValue('   ');
+      expect(component.isSaveDisabled()).toBe(true);
+      component.form.controls.group_name.setValue('Familia Ejemplo');
+      expect(component.isSaveDisabled()).toBe(false);
+    });
+
+    it.each([1, 2])('se desactiva si la persona en la posición %i no tiene nombre', (index) => {
+      fill('Persona Uno', 'Persona Dos', 'Persona Tres');
+      expect(component.isSaveDisabled()).toBe(false);
+
+      component.guestsArray.at(index).controls.full_name.setValue('  ');
+      expect(component.isSaveDisabled()).toBe(true);
+      component.guestsArray.at(index).controls.full_name.setValue('Persona Nueva');
+      expect(component.isSaveDisabled()).toBe(false);
+    });
+
+    it('se desactiva sin personas y al agregar una vacía', () => {
+      fill('Persona Uno');
+      component.addGuest();
+      expect(component.isSaveDisabled()).toBe(true);
+      component.removeGuest(1);
+      expect(component.isSaveDisabled()).toBe(false);
+      component.removeGuest(0);
+      expect(component.isSaveDisabled()).toBe(true);
+    });
+
+    it('en individual no cuentan las personas, solo el nombre y el teléfono', () => {
+      component.ngOnInit();
+      component.setKind('individual');
+      expect(component.isSaveDisabled()).toBe(true);
+
+      component.form.controls.group_name.setValue('Persona Ejemplo');
+      expect(component.isSaveDisabled()).toBe(false);
+
+      component.form.controls.phone.setValue('+57 200');
+      component.phoneStatus.set('not_mobile');
+      expect(component.isSaveDisabled()).toBe(true);
+    });
+
+    it('en individual sin filas, un guardado fallido deja reintentar', async () => {
+      fill('Persona Uno');
+      component.removeGuest(0);
+      component.setKind('individual');
+      mockInvitationsRepo.save.mockRejectedValueOnce(new Error('sin red'));
+
+      await component.save();
+
+      expect(component.guestsArray.disabled).toBe(true);
+      expect(component.isSaveDisabled()).toBe(false);
+      await component.save();
+      expect(mockInvitationsRepo.save).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe('etiquetas numeradas de las personas', () => {
+    function inputs(): HTMLElement[] {
+      return Array.from(
+        (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLElement>(
+          '.guest-row-wrapper ion-input',
+        ),
+      );
+    }
+
+    function labels(): (string | null)[] {
+      return inputs().map(
+        (input) =>
+          input.querySelector('input')?.getAttribute('aria-label') ??
+          input.getAttribute('aria-label'),
+      );
+    }
+
+    it('numera según la posición actual y recrea el campo al borrar la primera', () => {
+      fixture.detectChanges();
+      component.guestsArray.at(0).controls.full_name.setValue('Persona Uno');
+      component.addGuest();
+      component.guestsArray.at(1).controls.full_name.setValue('Persona Dos');
+      fixture.detectChanges();
+
+      expect(labels()).toEqual(['Nombre de la persona 1', 'Nombre de la persona 2']);
+      const secondBefore = inputs()[1];
+
+      component.removeGuest(0);
+      fixture.detectChanges();
+
+      expect(labels()).toEqual(['Nombre de la persona 1']);
+      // Un campo nuevo es lo único que hace que ion-input lea la etiqueta otra vez.
+      expect(inputs()[0]).not.toBe(secondBefore);
+      expect((inputs()[0] as HTMLElement & { value: string }).value).toBe('Persona Dos');
+
+      component.guestsArray.at(0).controls.full_name.setValue('Persona Cambiada');
+      expect((inputs()[0] as HTMLElement & { value: string }).value).toBe('Persona Cambiada');
     });
   });
 });

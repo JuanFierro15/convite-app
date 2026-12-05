@@ -18,20 +18,28 @@
   @if (invitation(); as inv) {
     <div class="rsvp-summary">
       <span class="rsvp-summary__label text-label">Respuesta</span>
-      <app-status-badge [status]="rsvpSummary().tone" [label]="rsvpSummary().text" />
+      <div class="rsvp-summary__status">
+        <app-status-badge [status]="rsvpSummary().tone" />
+        @if (rsvpSummary().text; as countText) {
+          <p class="rsvp-summary__count text-label">{{ countText }}</p>
+        }
+      </div>
     </div>
     <ion-list class="guests-list" lines="full">
       @for (guest of inv.guests; track guest.id) {
         <ion-item class="guest-item">
           <div
             class="guest-item__content"
+            [class.guest-item__content--individual]="inv.kind === 'individual'"
             [class.guest-item__content--toggle]="guest.arrivedAt === null"
             (click)="onRowContentClick(guest, $event)"
           >
-            <div class="guest-item__main">
-              <span class="guest-name text-name">{{ guest.full_name }}</span>
-              <app-status-badge [status]="guest.rsvp" [label]="rsvpLabel(guest.rsvp)" />
-            </div>
+            @if (inv.kind !== 'individual') {
+              <div class="guest-item__main">
+                <span class="guest-name text-name">{{ guest.full_name }}</span>
+                <app-status-badge [status]="guest.rsvp" [label]="rsvpLabel(guest.rsvp)" />
+              </div>
+            }
 
             @if (guest.arrivedAt !== null) {
               <div class="guest-item__arrived-info">

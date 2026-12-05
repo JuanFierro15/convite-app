@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
-import { AlertController, ModalController } from '@ionic/angular';
+import { AlertController, ModalController, ScrollCustomEvent } from '@ionic/angular';
 import {
   AuthService,
   EventContextService,
@@ -468,7 +468,7 @@ describe('InvitationListPage', () => {
 
       const cards = fixture.nativeElement.querySelectorAll('ion-card.invitation-card');
       expect(cards.length).toBe(6);
-      expect(cards[0].querySelector('.group-name')?.textContent?.trim()).toBe('Familia Ejemplo 7');
+      expect(cards[0].querySelector('.invitation-card__open')?.textContent?.trim()).toBe('Familia Ejemplo 7');
 
       const status = fixture.nativeElement.querySelector('.pagination__status');
       expect(status?.textContent?.trim()).toBe('Página 2 de 5');
@@ -484,7 +484,7 @@ describe('InvitationListPage', () => {
 
       const cards = fixture.nativeElement.querySelectorAll('ion-card.invitation-card');
       expect(cards.length).toBe(1);
-      expect(cards[0].querySelector('.group-name')?.textContent?.trim()).toBe('Familia Ejemplo 25');
+      expect(cards[0].querySelector('.invitation-card__open')?.textContent?.trim()).toBe('Familia Ejemplo 25');
 
       const nextButton = fixture.nativeElement.querySelector(
         'ion-button[aria-label="Página siguiente"]',
@@ -533,7 +533,7 @@ describe('InvitationListPage', () => {
 
       const cards = fixture.nativeElement.querySelectorAll('ion-card.invitation-card');
       expect(cards.length).toBe(2);
-      expect(cards[0].querySelector('.group-name')?.textContent?.trim()).toBe('Familia Ejemplo 7');
+      expect(cards[0].querySelector('.invitation-card__open')?.textContent?.trim()).toBe('Familia Ejemplo 7');
 
       const status = fixture.nativeElement.querySelector('.pagination__status');
       expect(status?.textContent?.trim()).toBe('Página 2 de 2');
@@ -953,6 +953,132 @@ describe('InvitationListPage', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('tarjeta con enlace estirado', () => {
+    async function render(): Promise<HTMLElement> {
+      mockInvitationsRepo.list.mockResolvedValue([invWithoutSend, invSent]);
+      mockEventContext.event.set({
+        id: 'evt-123',
+        starts_at: '2026-11-29T15:00:00-05:00',
+      } as EventRow);
+      component.invitations.set([invWithoutSend, invSent]);
+      component.loading.set(false);
+      fixture.detectChanges();
+      await fixture.whenStable();
+      return fixture.nativeElement as HTMLElement;
+    }
+
+    it('cada tarjeta tiene un solo botón nativo con el nombre y WhatsApp queda fuera de él', async () => {
+      const host = await render();
+      const cards = Array.from(host.querySelectorAll('ion-card.invitation-card'));
+      const openButtons = Array.from(host.querySelectorAll('button.invitation-card__open'));
+
+      expect(cards.length).toBe(2);
+      expect(openButtons.length).toBe(2);
+      expect(openButtons.map((button) => button.textContent?.trim())).toEqual([
+        'Familia Uno',
+        'Familia Dos',
+      ]);
+      for (const button of openButtons) {
+        expect(button.getAttribute('type')).toBe('button');
+        expect(button.querySelector('ion-button, button, a')).toBeNull();
+      }
+      for (const card of cards) {
+        expect(card.hasAttribute('button')).toBe(false);
+        expect((card as HTMLElement & { button?: boolean }).button).not.toBe(true);
+        expect(card.querySelectorAll('button.invitation-card__open').length).toBe(1);
+      }
+      for (const whatsapp of Array.from(host.querySelectorAll('.whatsapp-button'))) {
+        expect(whatsapp.closest('button.invitation-card__open')).toBeNull();
+      }
+    });
+
+    it('el botón de la segunda tarjeta abre la segunda invitación y tocar la tarjeta sola no navega', async () => {
+      const host = await render();
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+      host.querySelectorAll<HTMLElement>('ion-card.invitation-card')[1].click();
+      expect(navigate).not.toHaveBeenCalled();
+
+      host.querySelectorAll<HTMLButtonElement>('button.invitation-card__open')[1].click();
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith(['/eventos', 'evt-123', 'invitaciones', 'inv-2']);
+    });
+
+    it('WhatsApp de la última tarjeta comparte esa invitación y no navega', async () => {
+      const host = await render();
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+      const share = vi.spyOn(component, 'onShareWhatsApp').mockResolvedValue(undefined);
+
+      const buttons = host.querySelectorAll<HTMLElement>('.whatsapp-button');
+      buttons[buttons.length - 1].click();
+
+      expect(share).toHaveBeenCalledTimes(1);
+      expect(share).toHaveBeenCalledWith(expect.any(Event), invSent);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('el spinner de carga se anuncia y el filtro lleva la pista de desplazamiento', () => {
+      component.loading.set(true);
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      const spinner = host.querySelector('.loading-container ion-spinner');
+
+      expect(spinner?.getAttribute('aria-label')).toBe('Cargando');
+      expect(host.querySelector('ion-segment')?.hasAttribute('appscrollhint')).toBe(true);
+    });
+  });
+
+  describe('botón flotante al desplazar', () => {
+    function scrollTo(scrollTop: number): boolean {
+      component.onContentScroll({ detail: { scrollTop } } as ScrollCustomEvent);
+      fixture.detectChanges();
+      const fab = (fixture.nativeElement as HTMLElement).querySelector('ion-fab');
+      return fab!.classList.contains('fab--hidden');
+    }
+
+    it('se oculta al bajar y vuelve al subir o al estar arriba', () => {
+      expect([0, 100, 105, 200, 150, 40].map(scrollTo)).toEqual([
+        false,
+        true,
+        true,
+        true,
+        false,
+        false,
+      ]);
+    });
+
+    it('exactamente 8 px no cambian el estado y 9 px sí, en las dos direcciones', () => {
+      expect(scrollTo(100)).toBe(true);
+      expect(scrollTo(92)).toBe(true);
+      expect(scrollTo(91)).toBe(false);
+      expect(scrollTo(99)).toBe(false);
+      expect(scrollTo(100)).toBe(true);
+    });
+
+    it('en scrollTop 56 sigue visible y en 57 se oculta', () => {
+      expect(scrollTo(56)).toBe(false);
+      expect(scrollTo(65)).toBe(true);
+      expect(scrollTo(56)).toBe(false);
+      expect(scrollTo(0)).toBe(false);
+      expect(scrollTo(57)).toBe(true);
+    });
+
+    it('un arrastre lento acumula los pasos pequeños', () => {
+      expect([56, 60, 64].map(scrollTo)).toEqual([false, false, false]);
+      expect(scrollTo(68)).toBe(true);
+      expect([65, 62].map(scrollTo)).toEqual([true, true]);
+      expect(scrollTo(59)).toBe(false);
+    });
+
+    it('al volver a entrar a la pantalla el botón se ve', () => {
+      expect(scrollTo(200)).toBe(true);
+      component.ionViewWillEnter();
+      fixture.detectChanges();
+      expect(component.fabHidden()).toBe(false);
+      component.ionViewWillLeave();
     });
   });
 });

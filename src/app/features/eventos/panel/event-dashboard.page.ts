@@ -403,10 +403,11 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
 
       if (this.isOwner()) {
         try {
-          const total = await this.budgetRepo.committedTotal(eventId);
-          this.budgetSummaryText.set(
-            budgetCardText(this.event()?.budget_cop ?? null, total),
-          );
+          const [budget, total] = await Promise.all([
+            this.budgetRepo.getBudget(eventId),
+            this.budgetRepo.committedTotal(eventId),
+          ]);
+          this.budgetSummaryText.set(budgetCardText(budget, total));
         } catch {
           this.budgetSummaryText.set(null);
         }

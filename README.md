@@ -72,7 +72,7 @@ Hay dos formas de usar Convite:
 | Uso de hardware con permisos en tiempo de ejecución | Cámara (`@capacitor/camera`) y lector QR (`@capacitor/barcode-scanner`) con verificación, solicitud y redirección a ajustes mediante plugin Java propio (`AppSettingsPlugin`) |
 | Persistencia local | `@capacitor/preferences` guarda la cola de llegadas pendientes y la última copia descargada de invitados |
 | Estados de carga, error y reintento | Todas las vistas muestran indicadores de carga, mensajes de error con botón "Reintentar" e idempotencia en operaciones críticas |
-| Seguridad en base de datos | Row Level Security (RLS) activo en las 16 tablas; los invitados solo interactúan a través de funciones RPC validadas por código |
+| Seguridad en base de datos | Row Level Security (RLS) activo en las 17 tablas; los invitados solo interactúan a través de funciones RPC validadas por código |
 
 ---
 
@@ -283,7 +283,7 @@ flowchart TB
 
   subgraph Supa["Supabase"]
     AUTH["Auth (correo y contraseña)"]
-    DB[("PostgreSQL + RLS<br/>(16 tablas + RPCs)")]
+    DB[("PostgreSQL + RLS<br/>(17 tablas + RPCs)")]
     RT["Realtime (WebSocket)"]
     STG["Storage (bucket privado event-photos)"]
   end
@@ -341,7 +341,7 @@ sequenceDiagram
 
 ## Seguridad
 
-- **Row Level Security (RLS) en las 16 tablas:** activado desde la misma
+- **Row Level Security (RLS) en las 17 tablas:** activado desde la misma
   migración que crea cada tabla. Las reglas críticas viven en PostgreSQL y no
   dependen de la interfaz.
 - **Invitado sin acceso a tablas:** el rol anónimo (`anon`) no tiene permisos
@@ -350,7 +350,7 @@ sequenceDiagram
   `release_gift`), que validan el código de invitación en cada llamada.
 - **Separación entre propietario y ayudante:** el ayudante no pasa `roleGuard`
   en las rutas de edición de evento, regalos ni presupuesto, y además la base de
-  datos bloquea sus consultas sobre `gifts`, `gift_reservations`, `expenses`,
+  datos bloquea sus consultas sobre `gifts`, `gift_reservations`, `event_budgets`, `expenses`,
   `expense_categories`, `expense_payments` y `get_gifts`.
 - **Storage privado:** el bucket `event-photos` no es público (`public = false`,
   límite de 2 MB, solo `image/jpeg`). Solo miembros del evento pueden leer o
@@ -369,12 +369,12 @@ sequenceDiagram
 
 ## Modelo de datos
 
-El esquema evoluciona mediante **20 migraciones** en `supabase/migrations/` y
-consta de **16 tablas**, todas con RLS habilitado:
+El esquema evoluciona mediante **22 migraciones** en `supabase/migrations/` y
+consta de **17 tablas**, todas con RLS habilitado:
 
 | Tabla | Propósito |
 |---|---|
-| `events` | Eventos, tema, tipo (`event_type`), festejado (`honoree_name`), lugar, fecha, límite RSVP y presupuesto en COP |
+| `events` | Eventos, tema, tipo (`event_type`), festejado (`honoree_name`), lugar, fecha y límite RSVP |
 | `event_members` | Miembros de cada evento (`owner` o `helper`) y su nombre visible (`display_name`) |
 | `teams` | Equipos reutilizables de organizadores (administrados desde SQL) |
 | `team_members` | Integrantes de un equipo que se agregan automáticamente al crear un evento |
@@ -385,6 +385,7 @@ consta de **16 tablas**, todas con RLS habilitado:
 | `rsvp_log` | Historial inmutable de cambios de respuesta generado por disparador (`guests_log_rsvp`) |
 | `gifts` | Regalos del evento (`unique`, `repeatable`, `free`, `suggestion`, `envelope`) y tope máximo |
 | `gift_reservations` | Apartados anónimos de regalos por invitación; índice único parcial para regalos `unique` |
+| `event_budgets` | Presupuesto total en COP de cada evento; solo los propietarios lo leen o lo cambian |
 | `expense_categories` | Categorías de gasto propias de cada evento |
 | `tasks` | Tareas del evento con perfil responsable, fecha límite y marca de finalización |
 | `expenses` | Gastos del presupuesto asociados a categoría y, opcionalmente, a una tarea |
@@ -461,7 +462,7 @@ src/
 ├── assets/themes/             Portadas, íconos e ilustraciones por tema (baby-shower, honey-bee)
 ├── theme/                     Variables CSS globales y estilos por tema
 └── web/                       Video, imágenes OG, _headers, _routes.json y robots.txt para el build web
-supabase/migrations/           20 migraciones SQL con tablas, índices, disparadores, RLS y RPCs
+supabase/migrations/           22 migraciones SQL con tablas, índices, disparadores, RLS y RPCs
 ```
 
 ---

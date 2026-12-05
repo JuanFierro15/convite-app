@@ -5,6 +5,7 @@ import {
   EventContextService,
   InvitationBatchRow,
   InvitationsRepository,
+  UserError,
 } from '../../core';
 import { InvitationActionsService } from './invitation-actions.service';
 
@@ -383,8 +384,32 @@ describe('InvitationActionsService', () => {
       });
     });
 
+    it('showError muestra tal cual el mensaje de un UserError', async () => {
+      await service.showError(new UserError('Esta tarea ya no existe.'));
+
+      expect(mockToastController.create).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Esta tarea ya no existe.' }),
+      );
+    });
+
+    it.each([
+      ['un Error común', new Error('duplicate key value violates unique constraint')],
+      ['un texto', 'fallo crudo'],
+      ['un objeto con message', { message: 'permission denied' }],
+      ['null', null],
+      ['undefined', undefined],
+    ])('showError usa el texto genérico con %s', async (_caso, err) => {
+      await service.showError(err);
+
+      expect(mockToastController.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'No pudimos completar la acción. Inténtalo de nuevo.',
+        }),
+      );
+    });
+
     it('passes positionAnchor from showError to showToast', async () => {
-      await service.showError(new Error('Error con ancla'), 'invitation-send-footer');
+      await service.showError(new UserError('Error con ancla'), 'invitation-send-footer');
 
       expect(mockToastController.create).toHaveBeenCalledWith(
         expect.objectContaining({

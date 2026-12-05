@@ -660,99 +660,60 @@ describe('arrival-logic', () => {
   });
 
   describe('arrivalRsvpSummary', () => {
-    it('returns pending with Sin respuesta when empty or all pending', () => {
+    it('returns pending without count when empty or all pending', () => {
       expect(arrivalRsvpSummary([])).toEqual({
         tone: 'pending',
-        text: 'Sin respuesta',
+        text: null,
         accepted: 0,
         total: 0,
       });
 
       expect(
-        arrivalRsvpSummary([
-          { rsvp: 'pending' },
-          { rsvp: null },
-          { rsvp: undefined },
-        ]),
+        arrivalRsvpSummary([{ rsvp: 'pending' }, { rsvp: null }, { rsvp: undefined }]),
       ).toEqual({
         tone: 'pending',
-        text: 'Sin respuesta',
+        text: null,
         accepted: 0,
         total: 3,
       });
     });
 
-    it('returns accepted when all guests accepted', () => {
-      expect(arrivalRsvpSummary([{ rsvp: 'accepted' }])).toEqual({
-        tone: 'accepted',
-        text: 'Confirmó',
-        accepted: 1,
-        total: 1,
-      });
-
-      expect(
-        arrivalRsvpSummary([
-          { rsvp: 'accepted' },
-          { rsvp: 'accepted' },
-          { rsvp: 'accepted' },
-        ]),
-      ).toEqual({
-        tone: 'accepted',
-        text: 'Confirmaron 3 de 3',
-        accepted: 3,
-        total: 3,
-      });
+    it('returns accepted without count when all guests accepted', () => {
+      for (const total of [1, 3]) {
+        const guests = Array.from({ length: total }, () => ({ rsvp: 'accepted' }));
+        expect(arrivalRsvpSummary(guests)).toEqual({
+          tone: 'accepted',
+          text: null,
+          accepted: total,
+          total,
+        });
+      }
     });
 
-    it('returns declined when all guests declined', () => {
-      expect(arrivalRsvpSummary([{ rsvp: 'declined' }])).toEqual({
-        tone: 'declined',
-        text: 'No asistirá',
-        accepted: 0,
-        total: 1,
-      });
-
-      expect(
-        arrivalRsvpSummary([
-          { rsvp: 'declined' },
-          { rsvp: 'declined' },
-          { rsvp: 'declined' },
-        ]),
-      ).toEqual({
-        tone: 'declined',
-        text: 'No asistirán',
-        accepted: 0,
-        total: 3,
-      });
+    it('returns declined without count when all guests declined', () => {
+      for (const total of [1, 3]) {
+        const guests = Array.from({ length: total }, () => ({ rsvp: 'declined' }));
+        expect(arrivalRsvpSummary(guests)).toEqual({
+          tone: 'declined',
+          text: null,
+          accepted: 0,
+          total,
+        });
+      }
     });
 
-    it('returns partial when responses are mixed with accepted guests', () => {
-      expect(
-        arrivalRsvpSummary([
-          { rsvp: 'accepted' },
-          { rsvp: 'accepted' },
-          { rsvp: 'pending' },
-          { rsvp: 'declined' },
-        ]),
-      ).toEqual({
+    it.each([
+      [['accepted', 'accepted', 'pending'], 2, '2 de 3 confirmaron'],
+      [['pending', 'declined', 'accepted'], 1, '1 de 3 confirmó'],
+      [['declined', 'pending'], 0, '0 de 2 confirmaron'],
+      [['accepted', null], 1, '1 de 2 confirmó'],
+      [['accepted', 'accepted', 'pending', 'declined'], 2, '2 de 4 confirmaron'],
+    ])('returns partial with its count for %j', (responses, accepted, text) => {
+      expect(arrivalRsvpSummary(responses.map((rsvp) => ({ rsvp })))).toEqual({
         tone: 'partial',
-        text: 'Confirmaron 2 de 4',
-        accepted: 2,
-        total: 4,
-      });
-    });
-
-    it('returns partial when responses are mixed without accepted guests', () => {
-      expect(
-        arrivalRsvpSummary([
-          { rsvp: 'pending' },
-          { rsvp: 'declined' },
-        ]),
-      ).toEqual({
-        tone: 'partial',
-        text: 'Confirmaron 0 de 2',
-        accepted: 0,
-        total: 2,
+        text,
+        accepted,
+        total: responses.length,
       });
     });
   });

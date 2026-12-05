@@ -11,6 +11,7 @@ import {
   invitationMessage,
   reminderMessage,
   toInvitationKind,
+  userMessage,
   whatsappUrl,
 } from '../../core';
 
@@ -212,10 +213,7 @@ export class InvitationActionsService {
   }
 
   async showError(err: unknown, positionAnchor?: string): Promise<void> {
-    const message =
-      err instanceof Error && err.message
-        ? err.message
-        : 'No pudimos completar la acción. Inténtalo de nuevo.';
+    const message = userMessage(err, 'No pudimos completar la acción. Inténtalo de nuevo.');
     await this.showToast(message, 'danger', positionAnchor);
   }
 

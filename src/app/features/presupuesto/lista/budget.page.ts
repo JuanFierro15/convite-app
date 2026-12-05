@@ -125,6 +125,7 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
 
   readonly showsTaskDoneMark = showsTaskDoneMark;
 
+  readonly budget = signal<number | null>(null);
   readonly expenses = signal<ExpenseWithPayments[]>([]);
   readonly categories = signal<ExpenseCategoryRow[]>([]);
   readonly profiles = signal<TeamProfileRow[]>([]);
@@ -141,7 +142,7 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
   private stopRealtime: (() => void) | null = null;
 
   readonly summary = computed<BudgetSummary>(() =>
-    budgetSummary(this.eventContext.event()?.budget_cop ?? null, this.expenses()),
+    budgetSummary(this.budget(), this.expenses()),
   );
 
   readonly categoryBreakdown = computed<CategoryBreakdown[]>(() =>
@@ -375,13 +376,16 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
       const event = this.eventContext.event();
       const teamId = event?.team_id;
 
-      const [expensesData, categoriesData, profilesData, canManageData] = await Promise.all([
-        this.budgetRepo.listExpenses(this.id()),
-        this.budgetRepo.listCategories(this.id()),
-        teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
-        teamId ? this.teamProfiles.canManage(this.id()) : Promise.resolve(false),
-      ]);
+      const [budgetData, expensesData, categoriesData, profilesData, canManageData] =
+        await Promise.all([
+          this.budgetRepo.getBudget(this.id()),
+          this.budgetRepo.listExpenses(this.id()),
+          this.budgetRepo.listCategories(this.id()),
+          teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
+          teamId ? this.teamProfiles.canManage(this.id()) : Promise.resolve(false),
+        ]);
 
+      this.budget.set(budgetData);
       this.expenses.set(expensesData);
       this.categories.set(categoriesData);
       this.profiles.set(profilesData);

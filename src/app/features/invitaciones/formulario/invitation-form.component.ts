@@ -8,6 +8,7 @@ import {
   inject,
   signal,
 } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import {
   AbstractControl,
   FormArray,
@@ -164,20 +165,24 @@ export class InvitationFormComponent implements OnInit, OnDestroy {
   private duplicatePhoneTimer: ReturnType<typeof setTimeout> | null = null;
   private duplicateCheckSequence = 0;
 
-  readonly isSaveDisabled = computed(() => {
-    if (this.saving()) {
-      return true;
-    }
-    const status = this.phoneStatus();
-    return status !== 'empty' && status !== 'valid';
-  });
-
   readonly form = this.fb.nonNullable.group({
     kind: this.fb.nonNullable.control<InvitationKind>('group'),
     group_name: ['', [Validators.required, Validators.maxLength(120), notBlankValidator]],
     batch_id: ['first'],
     phone: ['', [phoneValidator]],
     guests: this.fb.array<GuestFormGroup>([], [minOneGuestValidator]),
+  });
+
+  private readonly formStatus = toSignal(this.form.statusChanges, {
+    initialValue: this.form.status,
+  });
+
+  readonly isSaveDisabled = computed(() => {
+    if (this.saving() || this.formStatus() !== 'VALID') {
+      return true;
+    }
+    const status = this.phoneStatus();
+    return status !== 'empty' && status !== 'valid';
   });
 
   constructor() {
@@ -559,6 +564,8 @@ export class InvitationFormComponent implements OnInit, OnDestroy {
       if (!firstGuestId) {
         firstGuestId = newId();
         this.guestsArray.push(this.createGuestControl('', firstGuestId));
+        // push() de un control activo reactiva el arreglo y dejaría el formulario inválido.
+        this.guestsArray.disable();
       }
 
       guestsPayload = [

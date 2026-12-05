@@ -9,6 +9,7 @@ import {
   InvitationWithGuests,
   InvitationsRepository,
   RealtimeService,
+  UserError,
 } from '../../../core';
 import { InvitationActionsService } from '../invitation-actions.service';
 import { InvitationSendPage } from './invitation-send.page';
@@ -26,7 +27,6 @@ const mockEvent: EventRow = {
   map_url: null,
   rsvp_deadline: '2026-11-15T23:59:59-05:00',
   theme_id: 'pastel',
-  budget_cop: null,
   team_id: null,
   created_by: 'usr-1',
   created_at: '2026-01-01T00:00:00-05:00',
@@ -955,5 +955,22 @@ describe('InvitationSendPage', () => {
 
       expect(component.queue().map((i) => i.id)).toEqual(['rec-2']);
     });
+  });
+
+  it.each([
+    ['un UserError', new UserError('No tienes acceso a este evento.'), 'No tienes acceso a este evento.'],
+    [
+      'un Error común',
+      new Error('permission denied for table invitations'),
+      'No pudimos cargar las invitaciones. Inténtalo de nuevo.',
+    ],
+  ])('al fallar la carga con %s muestra el mensaje que corresponde', async (_caso, err, text) => {
+    mockInvitationsRepo.list.mockRejectedValue(err);
+
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(component.error()).toBe(text);
   });
 });

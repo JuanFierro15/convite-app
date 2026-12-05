@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { AlertController, ModalController, ToastController } from '@ionic/angular';
 import {
+  BudgetRepository,
   EventContextService,
   EventRow,
   EventsRepository,
@@ -29,7 +30,6 @@ const mockEvent: EventRow = {
   map_url: null,
   welcome_message: null,
   rsvp_deadline: '2026-11-15T23:59:59-05:00',
-  budget_cop: null,
   team_id: null,
   created_at: '2026-10-01T00:00:00-05:00',
   updated_at: '2026-10-01T00:00:00-05:00',
@@ -74,6 +74,10 @@ describe('EventFormPage', () => {
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
   };
+  let mockBudgetRepo: {
+    getBudget: ReturnType<typeof vi.fn>;
+    setBudget: ReturnType<typeof vi.fn>;
+  };
   let mockBatchesRepo: {
     remove: ReturnType<typeof vi.fn>;
   };
@@ -108,6 +112,11 @@ describe('EventFormPage', () => {
       update: vi.fn().mockResolvedValue(mockEvent),
     };
 
+    mockBudgetRepo = {
+      getBudget: vi.fn().mockResolvedValue(null),
+      setBudget: vi.fn().mockResolvedValue(undefined),
+    };
+
     mockBatchesRepo = {
       remove: vi.fn().mockResolvedValue(undefined),
     };
@@ -140,6 +149,7 @@ describe('EventFormPage', () => {
         ThemeService,
         { provide: EventContextService, useValue: mockEventContext },
         { provide: EventsRepository, useValue: mockEventsRepo },
+        { provide: BudgetRepository, useValue: mockBudgetRepo },
         { provide: InvitationBatchesRepository, useValue: mockBatchesRepo },
         { provide: ModalController, useValue: mockModalCtrl },
         { provide: AlertController, useValue: mockAlertCtrl },
@@ -471,6 +481,184 @@ describe('EventFormPage', () => {
     );
     expect(mockToastPresent).toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  describe('presupuesto', () => {
+    const UPDATE_FAILED = 'Guardamos el evento, pero no el presupuesto. Inténtalo de nuevo.';
+    const CREATE_FAILED = 'El evento se creó, pero no el presupuesto. Defínelo en Editar evento.';
+    const panelOf = (id: string) => [['/eventos', id, 'panel'], { replaceUrl: true }] as const;
+
+    async function enterCreateMode(budget: string): Promise<void> {
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      component.form.patchValue({
+        name: 'Evento Ejemplo',
+        event_type: 'other',
+        starts_at: '2026-11-29T15:00',
+        rsvp_deadline: '2026-11-20',
+        budget_cop: budget,
+      });
+    }
+
+    it.each([
+      [2200000, '2.200.000'],
+      [0, '0'],
+      [null, ''],
+    ])('al editar carga el presupuesto %s como "%s"', async (stored, shown) => {
+      mockBudgetRepo.getBudget.mockResolvedValue(stored);
+
+      await enterEditMode();
+
+      expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-123');
+      expect(component.form.controls.budget_cop.value).toBe(shown);
+    });
+
+    it('si falla getBudget muestra el error de carga sin formulario y al reintentar lo carga', async () => {
+      mockBudgetRepo.getBudget.mockRejectedValueOnce(new Error('Falla de presupuesto'));
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.role.set('owner');
+      fixture.componentRef.setInput('id', 'event-123');
+
+      component.ionViewWillEnter();
+      await vi.waitFor(() => expect(component.loadError()).toBe('Falla de presupuesto'));
+      await vi.waitFor(() => expect(component.loading()).toBe(false));
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('form')).toBeNull();
+      expect(fixture.nativeElement.querySelector('app-empty-state')).not.toBeNull();
+
+      mockBudgetRepo.getBudget.mockResolvedValue(500000);
+      component.retryLoad();
+      await vi.waitFor(() => expect(component.form.controls.budget_cop.value).toBe('500.000'));
+      expect(component.loadError()).toBeNull();
+    });
+
+    it('un ayudante no pide el presupuesto', async () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.role.set('helper');
+      fixture.componentRef.setInput('id', 'event-123');
+
+      component.ionViewWillEnter();
+      await vi.waitFor(() => expect(router.navigate).toHaveBeenCalled());
+
+      expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
+    });
+
+    it.each([2200000, 0, null])(
+      'al guardar sin cambiar el presupuesto %s no llama setBudget',
+      async (stored) => {
+        mockBudgetRepo.getBudget.mockResolvedValue(stored);
+        await enterEditMode();
+
+        await component.onSubmit();
+
+        expect(mockEventsRepo.update).toHaveBeenCalledTimes(1);
+        expect(mockEventsRepo.update.mock.calls[0][1]).not.toHaveProperty('budget_cop');
+        expect(mockBudgetRepo.setBudget).not.toHaveBeenCalled();
+        expect(router.navigate).toHaveBeenCalledWith(...panelOf('event-123'));
+      },
+    );
+
+    it.each([
+      [2200000, '3.000.000', 3000000],
+      [2200000, '', null],
+      [2200000, '0', 0],
+      [null, '0', 0],
+      [0, '', null],
+    ])('al cambiar de %s a "%s" guarda %s después del evento', async (stored, typed, saved) => {
+      mockBudgetRepo.getBudget.mockResolvedValue(stored);
+      await enterEditMode();
+      component.form.controls.budget_cop.setValue(typed);
+
+      await component.onSubmit();
+
+      expect(mockBudgetRepo.setBudget).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.setBudget).toHaveBeenCalledWith('event-123', saved);
+      expect(mockEventsRepo.update.mock.invocationCallOrder[0]).toBeLessThan(
+        mockBudgetRepo.setBudget.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('si falla update no llama setBudget', async () => {
+      await enterEditMode();
+      mockEventsRepo.update.mockRejectedValueOnce(new Error('Falla de evento'));
+      component.form.controls.budget_cop.setValue('100');
+
+      await component.onSubmit();
+
+      expect(mockBudgetRepo.setBudget).not.toHaveBeenCalled();
+      expect(router.navigate).not.toHaveBeenCalled();
+    });
+
+    it('si falla setBudget al editar avisa, no navega, conserva el formulario y reintenta', async () => {
+      await enterEditMode();
+      component.form.controls.budget_cop.setValue('100.000');
+      mockBudgetRepo.setBudget.mockRejectedValueOnce(new Error('Falla de red'));
+
+      await component.onSubmit();
+
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({ message: UPDATE_FAILED, color: 'danger' }),
+      );
+      expect(router.navigate).not.toHaveBeenCalled();
+      expect(component.form.controls.budget_cop.value).toBe('100.000');
+      expect(component.submitting()).toBe(false);
+
+      await component.onSubmit();
+
+      expect(mockBudgetRepo.setBudget).toHaveBeenCalledTimes(2);
+      expect(mockBudgetRepo.setBudget).toHaveBeenLastCalledWith('event-123', 100000);
+      expect(router.navigate).toHaveBeenCalledWith(...panelOf('event-123'));
+    });
+
+    it.each([
+      ['1.500.000', 1500000],
+      ['0', 0],
+    ])('al crear con "%s" define el presupuesto %s del evento creado', async (typed, saved) => {
+      await enterCreateMode(typed);
+
+      await component.onSubmit();
+
+      expect(mockEventsRepo.create.mock.calls[0][0]).not.toHaveProperty('budget_cop');
+      expect(mockBudgetRepo.setBudget).toHaveBeenCalledWith('event-new', saved);
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+      expect(router.navigate).toHaveBeenCalledWith(...panelOf('event-new'));
+    });
+
+    it('al crear con el campo vacío no llama setBudget, aunque antes se editara un evento con presupuesto', async () => {
+      mockBudgetRepo.getBudget.mockResolvedValue(900);
+      await enterEditMode();
+      fixture.componentRef.setInput('id', undefined);
+      await enterCreateMode('');
+
+      await component.onSubmit();
+
+      expect(mockEventsRepo.create).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.setBudget).not.toHaveBeenCalled();
+    });
+
+    it('si falla setBudget al crear navega al evento creado, avisa y no crea otro', async () => {
+      await enterCreateMode('100');
+      mockBudgetRepo.setBudget.mockRejectedValue(new Error('Falla de red'));
+
+      await component.onSubmit();
+
+      expect(mockEventsRepo.create).toHaveBeenCalledTimes(1);
+      expect(router.navigate).toHaveBeenCalledWith(...panelOf('event-new'));
+      expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({ message: CREATE_FAILED, color: 'danger' }),
+      );
+    });
+
+    it('un doble envío no crea un segundo evento ni guarda dos veces el presupuesto', async () => {
+      await enterCreateMode('100');
+
+      await Promise.all([component.onSubmit(), component.onSubmit()]);
+
+      expect(mockEventsRepo.create).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.setBudget).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('tipo de evento y para quién es', () => {

@@ -32,6 +32,18 @@
   &__label {
     color: var(--ion-color-medium);
   }
+
+  &__status {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: var(--space-xs);
+  }
+
+  &__count {
+    margin: 0;
+    color: var(--ion-color-medium-shade);
+  }
 }
 
 .guests-list {
@@ -54,6 +66,12 @@
     gap: var(--space-xs);
     width: 100%;
     padding-block: var(--space-xs);
+
+    // Sin nombre ni insignia, la fila pendiente quedaría sin alto para tocarla.
+    &--individual {
+      justify-content: center;
+      min-height: 44px;
+    }
 
     &--toggle {
       cursor: pointer;

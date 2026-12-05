@@ -41,4 +41,20 @@ describe('EmptyStateComponent', () => {
     button?.click();
     expect(emitted).toBe(true);
   });
+
+  it('dibuja la ilustración como decorativa y deja el mensaje como texto, también al cambiarlo', () => {
+    const fixture = TestBed.createComponent(EmptyStateComponent);
+
+    for (const text of ['Todavía no hay regalos de ejemplo', 'Otro mensaje de ejemplo']) {
+      fixture.componentRef.setInput('message', text);
+      fixture.detectChanges();
+
+      const img: HTMLImageElement | null = fixture.nativeElement.querySelector('img.illustration');
+      const message: HTMLElement | null = fixture.nativeElement.querySelector('.empty-state__message');
+
+      expect(img?.hasAttribute('alt')).toBe(true);
+      expect(img?.getAttribute('alt')).toBe('');
+      expect(message?.textContent?.trim()).toBe(text);
+    }
+  });
 });

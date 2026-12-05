@@ -106,7 +106,6 @@ export class EventsRepository {
       map_url: input.map_url,
       welcome_message: input.welcome_message,
       rsvp_deadline: input.rsvp_deadline,
-      budget_cop: input.budget_cop,
     };
 
     const { data, error } = await this.supabase.client

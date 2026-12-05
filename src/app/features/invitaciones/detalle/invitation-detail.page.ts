@@ -56,6 +56,8 @@ import {
   formatPhone,
   formatShortDate,
   invitationStatus,
+  UserError,
+  userMessage,
 } from '../../../core';
 import { EmptyStateComponent, StatusBadgeComponent } from '../../../shared';
 import { createDiscardGuard } from '../formulario/discard-guard';
@@ -319,7 +321,7 @@ export class InvitationDetailPage implements ViewWillEnter {
     }
     if (!currentEvent) {
       await this.invitationActions.showError(
-        new Error(
+        new UserError(
           this.eventContext.error() ?? 'No pudimos cargar la información. Inténtalo de nuevo.',
         ),
       );
@@ -409,10 +411,7 @@ export class InvitationDetailPage implements ViewWillEnter {
       this.hasLoadedOnce = true;
       this.loadedInvitationId = invId;
     } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : 'No pudimos cargar la invitación. Inténtalo de nuevo.';
+      const message = userMessage(err, 'No pudimos cargar la invitación. Inténtalo de nuevo.');
       if (!this.invitation()) {
         this.error.set(message);
       } else {

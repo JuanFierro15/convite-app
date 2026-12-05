@@ -226,9 +226,14 @@
   box-shadow: var(--shadow-card);
   background: var(--ion-card-background);
 
+  // Se atenúa por partes: la opacidad en toda la tarjeta le quitaba contraste a la etiqueta "Pronto".
   &--disabled {
-    opacity: 0.72;
     pointer-events: none;
+
+    .access-card__icon-box,
+    .access-card__title {
+      opacity: 0.72;
+    }
   }
 
   &__content {
