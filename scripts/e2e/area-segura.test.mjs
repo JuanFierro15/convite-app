@@ -148,6 +148,9 @@ describe('franja de conexión con la barra de estado de 40 px', () => {
     assert.throws(() => verificarFranja({ ...buena, textoTop: 8 }), {
       message: /El texto de la franja empieza a 8px/,
     });
+    assert.throws(() => verificarFranja({ ...buena, textoTop: 39.9 }), {
+      message: /El texto de la franja empieza a 39\.9px/,
+    });
     assert.throws(() => verificarFranja({ ...buena, tituloTop: 69 }), {
       message: /El título del encabezado empieza a 69px/,
     });

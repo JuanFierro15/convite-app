@@ -945,5 +945,104 @@ describe('TasksPage', () => {
 
       expect(isRelevant('tasks', 'task-ajena')).toBe(false);
     });
+
+    describe('sin evento cargado, el aviso de Realtime y el refresher reintentan la entrada', () => {
+      async function settle(): Promise<void> {
+        for (let i = 0; i < 10; i += 1) {
+          await Promise.resolve();
+        }
+        await fixture.whenStable();
+      }
+
+      function failContextOnce(): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(null);
+          mockEventContext.role.set(null);
+          mockEventContext.isOwner.set(false);
+          mockEventContext.error.set('Sin señal.');
+        });
+      }
+
+      function succeedContextOnce(): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(mockEvent);
+          mockEventContext.role.set('owner');
+          mockEventContext.isOwner.set(true);
+          mockEventContext.error.set(null);
+        });
+      }
+
+      it('un aviso de Realtime vuelve a pedir el contexto y deja la vista de propietaria con sus perfiles', async () => {
+        failContextOnce();
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('Sin señal.');
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).not.toHaveBeenCalled();
+
+        succeedContextOnce();
+        const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+        realtimeCallback();
+        await settle();
+        fixture.detectChanges();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+        expect(component.error()).toBeNull();
+        expect(component.isOwner()).toBe(true);
+        expect(component.profiles().map((profile) => profile.id)).toEqual(['prof-1', 'prof-2']);
+        expect(component.tasks()).toHaveLength(3);
+        expect(fixture.nativeElement.querySelector('.top-actions')).not.toBeNull();
+      });
+
+      it('handleRefresh vuelve a pedir el contexto y deja la vista de propietaria con sus perfiles', async () => {
+        failContextOnce();
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('Sin señal.');
+
+        succeedContextOnce();
+        const complete = vi.fn().mockResolvedValue(undefined);
+        await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+        await settle();
+        fixture.detectChanges();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(component.error()).toBeNull();
+        expect(component.isOwner()).toBe(true);
+        expect(component.profiles().map((profile) => profile.id)).toEqual(['prof-1', 'prof-2']);
+        expect(fixture.nativeElement.querySelector('.top-actions')).not.toBeNull();
+      });
+
+      it('con el evento cargado, un aviso de Realtime solo recarga los datos y no vuelve a pedir el contexto', async () => {
+        component.ionViewWillEnter();
+        await settle();
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+
+        const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+        realtimeCallback();
+        await settle();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+      });
+
+      it('con el evento cargado, handleRefresh solo recarga los datos y completa el refresher', async () => {
+        component.ionViewWillEnter();
+        await settle();
+
+        const complete = vi.fn().mockResolvedValue(undefined);
+        await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+        expect(complete).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

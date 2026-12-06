@@ -185,7 +185,11 @@ export class ProfilesPage implements ViewWillEnter {
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      await this.loadProfiles();
+      if (this.teamId()) {
+        await this.loadProfiles();
+      } else {
+        await this.ionViewWillEnter();
+      }
     } finally {
       (event.target as HTMLIonRefresherElement)?.complete();
     }
