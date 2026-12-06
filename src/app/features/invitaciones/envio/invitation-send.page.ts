@@ -370,10 +370,7 @@ export class InvitationSendPage implements ViewWillEnter {
     }
     this.syncCachedEventContext();
 
-    const [, outcome] = await Promise.all([
-      this.eventContext.load(eventId, { force: true }),
-      this.loadInvitations(),
-    ]);
+    const outcome = await this.loadAll(eventId);
     await this.finalizeEventContext(outcome);
   }
 
@@ -532,10 +529,7 @@ export class InvitationSendPage implements ViewWillEnter {
     this.ensureRealtime(eventId);
 
     // force: las tandas no llegan por Realtime y el mensaje usa la fecha de cada tanda.
-    const [, outcome] = await Promise.all([
-      this.eventContext.load(eventId, { force: true }),
-      this.loadInvitations(),
-    ]);
+    const outcome = await this.loadAll(eventId);
 
     await this.finalizeEventContext(outcome);
   }
@@ -588,30 +582,30 @@ export class InvitationSendPage implements ViewWillEnter {
     }
   }
 
-  private loadInvitations(): Promise<ScreenLoadOutcome> {
-    const eventId = this.id();
-    if (!eventId) {
-      this.loading.set(false);
-      return Promise.resolve('applied');
-    }
-
-    return this.runScreenLoad(() => this.invitationsRepository.list(eventId));
-  }
-
   private async reloadFromRealtime(): Promise<void> {
     const eventId = this.id();
     if (!eventId) {
       return;
     }
 
-    const outcome = await this.runScreenLoad(async () => {
+    const outcome = await this.loadAll(eventId);
+    await this.finalizeEventContext(outcome);
+  }
+
+  // Lista y contexto van en la misma carga: así la pantalla no se da por cargada
+  // ni deja de mostrar el spinner mientras el contexto siga pendiente.
+  private loadAll(eventId: string): Promise<ScreenLoadOutcome> {
+    return this.runScreenLoad(async () => {
       const [items] = await Promise.all([
         this.invitationsRepository.list(eventId),
         this.eventContext.load(eventId, { force: true }),
       ]);
+      const contextError = this.eventContext.error();
+      if (!this.hasCompletedGoodLoad && contextError) {
+        throw new UserError(contextError);
+      }
       return items;
     });
-    await this.finalizeEventContext(outcome);
   }
 
   private runScreenLoad(fetch: () => Promise<InvitationWithGuests[]>): Promise<ScreenLoadOutcome> {

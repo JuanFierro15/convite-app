@@ -795,4 +795,52 @@ describe('BudgetPage', () => {
     });
     expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
   });
+
+  it('con una carga buena, al volver a entrar con el contexto fallando y role en null vuelve a suscribirse', async () => {
+    await component.ionViewWillEnter();
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+    component.ionViewWillLeave();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al volver.');
+    });
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBeNull();
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(2);
+    expect(mockRealtime.watch).toHaveBeenLastCalledWith(
+      'evt-1',
+      ['tasks'],
+      expect.any(Function),
+      expect.anything(),
+    );
+  });
+
+  it('una ayudante sin carga buena no se suscribe a realtime', async () => {
+    mockEventContext.role.set('helper');
+    mockEventContext.isOwner.set(false);
+
+    await component.ionViewWillEnter();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockRealtime.watch).not.toHaveBeenCalled();
+  });
+
+  it('sin carga buena y con el contexto fallando (role en null) no se suscribe a realtime', async () => {
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al entrar.');
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBe('Sin red al entrar.');
+    expect(mockRealtime.watch).not.toHaveBeenCalled();
+  });
 });

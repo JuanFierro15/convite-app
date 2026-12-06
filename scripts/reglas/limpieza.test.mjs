@@ -282,6 +282,21 @@ describe('selectCleanupTargets', () => {
     assert.deepEqual(resultado.teamIds, ['eq-libre', 'eq-con-evento-prueba']);
   });
 
+  it('no borra un equipo cuyo evento se queda aunque ese evento solo venga en events', () => {
+    const resultado = selectCleanupTargets({
+      users: [usuario('t1'), usuario('r1', REAL)],
+      teams: [{ id: 'eq-1', name: 'PRUEBA-a1-EQUIPO' }],
+      teamMembers: [{ team_id: 'eq-1', user_id: 't1' }],
+      events: [
+        { id: 'ev-1', name: 'PRUEBA-a1-X', created_by: 't1', team_id: 'eq-1' },
+      ],
+      eventMembers: [{ event_id: 'ev-1', user_id: 'r1' }],
+    });
+
+    assert.deepEqual(resultado.eventIds, []);
+    assert.deepEqual(resultado.teamIds, []);
+  });
+
   it('borra solo equipos y eventos PRUEBA- sin personas reales y deja el resto', () => {
     const resultado = selectCleanupTargets(escenarioMixto());
 

@@ -11,6 +11,7 @@ import {
   InvitationsRepository,
   RealtimeService,
   RealtimeTable,
+  ScreenLoad,
   UserError,
 } from '../../../core';
 import { InvitationActionsService } from '../invitation-actions.service';
@@ -1335,6 +1336,154 @@ describe('InvitationSendPage', () => {
 
       expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
       expect(isRelevant('guests', 'gst-ajeno')).toBe(false);
+    });
+
+    describe('lista y contexto en la misma carga', () => {
+      async function settle(): Promise<void> {
+        for (let i = 0; i < 10; i += 1) {
+          await Promise.resolve();
+        }
+        await fixture.whenStable();
+      }
+
+      function hasLoadedOnce(): boolean {
+        return (component as unknown as { screenLoad: ScreenLoad }).screenLoad.hasLoadedOnce;
+      }
+
+      function failContext(message: string): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(null);
+          mockEventContext.batches.set([]);
+          mockEventContext.error.set(message);
+        });
+      }
+
+      function succeedContext(): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(mockEvent);
+          mockEventContext.batches.set([]);
+          mockEventContext.error.set(null);
+        });
+      }
+
+      it('primera entrada con la lista bien y el contexto fallando: error a pantalla completa y hasLoadedOnce en false', async () => {
+        failContext('No pudimos cargar el evento.');
+
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('No pudimos cargar el evento.');
+        expect(component.loading()).toBe(false);
+        expect(hasLoadedOnce()).toBe(false);
+        expect(mockToastCtrl.create).not.toHaveBeenCalled();
+      });
+
+      it('Reintentar con el contexto bien y la lista fallando sigue a pantalla completa, y otro Reintentar con todo bien carga la pantalla', async () => {
+        failContext('No pudimos cargar el evento.');
+        component.ionViewWillEnter();
+        await settle();
+
+        succeedContext();
+        mockInvitationsRepo.list.mockRejectedValueOnce(new UserError('Lista no disponible.'));
+        await component.retryLoad();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('Lista no disponible.');
+        expect(hasLoadedOnce()).toBe(false);
+        expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+        succeedContext();
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationA, invitationC]);
+        await component.retryLoad();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBeNull();
+        expect(component.loading()).toBe(false);
+        expect(hasLoadedOnce()).toBe(true);
+        expect(component.current()?.id).toBe('inv-a');
+        expect(mockToastCtrl.create).not.toHaveBeenCalled();
+      });
+
+      it('al pasar de evt-1 a evt-2 con el contexto de evt-1 pendiente, su falla posterior no llega a evt-2', async () => {
+        const staleContext = deferred<void>();
+        mockEventContext.load.mockImplementationOnce(() => staleContext.promise);
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationA]);
+        component.ionViewWillEnter();
+        await settle();
+
+        fixture.componentRef.setInput('id', 'evt-2');
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set({ ...mockEvent, id: 'evt-2' });
+          mockEventContext.batches.set([]);
+          mockEventContext.error.set(null);
+        });
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationC]);
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBeNull();
+        expect(component.invitations().map((item) => item.id)).toEqual(['inv-c']);
+
+        mockEventContext.error.set('Falla de evt-1.');
+        staleContext.resolve();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBeNull();
+        expect(component.loading()).toBe(false);
+        expect(component.invitations().map((item) => item.id)).toEqual(['inv-c']);
+        expect(mockToastCtrl.create).not.toHaveBeenCalled();
+      });
+
+      it('loading sigue en true en la primera carga mientras el contexto está pendiente, aunque la lista ya respondió', async () => {
+        const pendingContext = deferred<void>();
+        mockEventContext.load.mockImplementationOnce(() => pendingContext.promise);
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationA]);
+
+        component.ionViewWillEnter();
+        await settle();
+
+        expect(mockInvitationsRepo.list).toHaveBeenCalledTimes(1);
+        expect(component.loading()).toBe(true);
+        expect(component.invitations()).toEqual([]);
+
+        pendingContext.resolve();
+        await settle();
+
+        expect(component.loading()).toBe(false);
+        expect(component.invitations().map((item) => item.id)).toEqual(['inv-a']);
+        expect(hasLoadedOnce()).toBe(true);
+      });
+
+      it('tras una carga buena, una recarga con el contexto fallando muestra el aviso y conserva la lista', async () => {
+        succeedContext();
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationA, invitationC]);
+        component.ionViewWillEnter();
+        await settle();
+        expect(hasLoadedOnce()).toBe(true);
+
+        failContext('Contexto caído.');
+        mockInvitationsRepo.list.mockResolvedValueOnce([invitationA, invitationC]);
+        await component.retryLoad();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBeNull();
+        expect(component.invitations().map((item) => item.id)).toEqual(['inv-a', 'inv-c']);
+        expect(component.current()?.id).toBe('inv-a');
+        expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+        expect(mockToastCtrl.create).toHaveBeenCalledWith({
+          message: 'Contexto caído.',
+          color: 'danger',
+          duration: 3000,
+          position: 'bottom',
+          positionAnchor: 'invitation-send-footer',
+        });
+      });
     });
   });
 });

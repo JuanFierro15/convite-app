@@ -487,4 +487,36 @@ describe('ProfilesPage', () => {
       }),
     );
   });
+
+  it('handleRefresh sin teamId tras fallar el contexto en la primera entrada reintenta la entrada completa', async () => {
+    const savedEvent = mockEventContext.event();
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin señal.');
+    });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.error()).toBe('Sin señal.');
+    expect(component.teamId()).toBeNull();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalled();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(savedEvent);
+      mockEventContext.role.set('owner');
+      mockEventContext.error.set(null);
+    });
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.error()).toBeNull();
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
 });

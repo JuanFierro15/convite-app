@@ -241,7 +241,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       eventId,
       ['tasks'],
       () => {
-        void this.loadData();
+        void this.reloadOrInitialize();
       },
       this.destroyRef,
       {
@@ -269,10 +269,19 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      await this.loadData();
+      await this.reloadOrInitialize();
     } finally {
       const target = event.target as HTMLIonRefresherElement | null;
       await target?.complete();
+    }
+  }
+
+  // Sin evento cargado, loadData tomaría el rol de ayudante y quitaría el error.
+  private async reloadOrInitialize(): Promise<void> {
+    if (this.currentEvent() === null) {
+      await this.initialize(this.id());
+    } else {
+      await this.loadData();
     }
   }
 

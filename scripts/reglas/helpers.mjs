@@ -177,7 +177,7 @@ export function selectCleanupTargets({
   // borra: el evento perdería su equipo y los perfiles del equipo.
   const eventIdsToDelete = new Set(eventIds);
   const teamsWithKeptEvents = new Set(
-    teamEvents
+    [...events, ...teamEvents]
       .filter((event) => !eventIdsToDelete.has(event.id))
       .map((event) => event.team_id)
   );
