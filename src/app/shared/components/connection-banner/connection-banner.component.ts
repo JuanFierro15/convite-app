@@ -49,7 +49,8 @@ import { ConnectionStatusService } from '../../../core';
       }
 
       .connection-banner--visible {
-        padding: calc(var(--space-xs) + env(safe-area-inset-top, 0px)) var(--space-md)
+        padding: calc(var(--space-xs) + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))
+          var(--space-md)
           var(--space-xs);
         background-color: var(--ion-color-warning);
         color: var(--ion-color-warning-contrast);
