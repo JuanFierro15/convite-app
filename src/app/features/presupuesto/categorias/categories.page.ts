@@ -21,7 +21,6 @@ import {
   IonSpinner,
   IonTitle,
   IonToolbar,
-  ToastController,
   ViewWillEnter,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -37,6 +36,8 @@ import {
   BudgetRepository,
   EventContextService,
   ExpenseCategoryRow,
+  NoticeService,
+  ScreenLoad,
   newId,
   toUserError,
 } from '../../../core';
@@ -70,16 +71,18 @@ export class CategoriesPage implements ViewWillEnter {
   private readonly budgetRepo = inject(BudgetRepository);
   private readonly router = inject(Router);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   readonly id = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly categories = signal<ExpenseCategoryRow[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly addingSuggested = signal<boolean>(false);
   readonly busy = signal<boolean>(false);
   private readonly pendingCategoryIds = new Map<string, string>();
+  private loadedEventId: string | null = null;
 
   constructor() {
     addIcons({
@@ -97,20 +100,53 @@ export class CategoriesPage implements ViewWillEnter {
 
   async ionViewWillEnter(): Promise<void> {
     const eventId = this.id();
-    this.loading.set(true);
-    this.error.set(null);
+    if (this.loadedEventId !== null && this.loadedEventId !== eventId) {
+      this.screenLoad.reset();
+      this.categories.set([]);
+    }
+    this.loadedEventId = eventId;
 
+    if (!this.screenLoad.hasLoadedOnce) {
+      this.loading.set(true);
+      this.error.set(null);
+    }
+
+    let handledByRun = false;
     try {
       await this.eventContext.load(eventId);
+      if (this.id() !== eventId) {
+        return;
+      }
+
+      const contextError = this.eventContext.error();
+      if (contextError) {
+        if (!this.screenLoad.hasLoadedOnce) {
+          this.error.set(contextError);
+        } else {
+          await this.notice.show(contextError, 'danger');
+        }
+        return;
+      }
+
       if (this.eventContext.role() !== 'owner') {
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
         return;
       }
-      await this.loadCategories(true);
+
+      handledByRun = true;
+      await this.loadCategories();
     } catch (err) {
       const message = toUserError(err, 'No pudimos cargar las categorías.').message;
-      this.error.set(message);
-      this.loading.set(false);
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.error.set(message);
+      } else {
+        await this.notice.show(message, 'danger');
+      }
+    } finally {
+      // Si la pantalla ya cambió de evento, el indicador es de la carga nueva.
+      if (!handledByRun && !this.screenLoad.hasLoadedOnce && this.id() === eventId) {
+        this.loading.set(false);
+      }
     }
   }
 
@@ -120,33 +156,22 @@ export class CategoriesPage implements ViewWillEnter {
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      await this.loadCategories(false);
+      await this.loadCategories();
     } finally {
       (event.target as HTMLIonRefresherElement)?.complete();
     }
   }
 
-  async loadCategories(showSpinner = false): Promise<void> {
-    if (showSpinner) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-    try {
-      const list = await this.budgetRepo.listCategories(this.id());
-      this.categories.set(list);
-      this.error.set(null);
-    } catch (err) {
-      const message = toUserError(err, 'No pudimos cargar las categorías.').message;
-      if (showSpinner) {
-        this.error.set(message);
-      } else {
-        await this.showToast(message, 'danger');
-      }
-    } finally {
-      if (showSpinner) {
-        this.loading.set(false);
-      }
-    }
+  async loadCategories(): Promise<void> {
+    const eventId = this.id();
+    await this.screenLoad.run({
+      fetch: () => this.budgetRepo.listCategories(eventId),
+      apply: (list) => {
+        this.categories.set(list);
+      },
+      errorMessage: (err) => toUserError(err, 'No pudimos cargar las categorías.').message,
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   async openCreateCategoryModal(): Promise<void> {
@@ -176,7 +201,7 @@ export class CategoriesPage implements ViewWillEnter {
           handler: (data: { name?: string }) => {
             const trimmed = data?.name?.trim();
             if (!trimmed) {
-              void this.showToast('Escribe un nombre.', 'danger');
+              void this.notice.show('Escribe un nombre.', 'danger');
               return false;
             }
             void this.createCategory(trimmed, creationId);
@@ -216,7 +241,7 @@ export class CategoriesPage implements ViewWillEnter {
           handler: (data: { name?: string }) => {
             const trimmed = data?.name?.trim();
             if (!trimmed) {
-              void this.showToast('Escribe un nombre.', 'danger');
+              void this.notice.show('Escribe un nombre.', 'danger');
               return false;
             }
             void this.renameCategory(category.id, trimmed);
@@ -261,17 +286,17 @@ export class CategoriesPage implements ViewWillEnter {
     this.addingSuggested.set(true);
     try {
       const added = await this.budgetRepo.addSuggestedCategories(this.id());
-      await this.loadCategories(false);
+      await this.loadCategories();
       if (added === 0) {
-        await this.showToast('Las categorías sugeridas ya estaban en la lista.', 'medium');
+        await this.notice.show('Las categorías sugeridas ya estaban en la lista.', 'medium');
       } else if (added === 1) {
-        await this.showToast('Agregamos 1 categoría.', 'success');
+        await this.notice.show('Agregamos 1 categoría.', 'success');
       } else {
-        await this.showToast(`Agregamos ${added} categorías.`, 'success');
+        await this.notice.show(`Agregamos ${added} categorías.`, 'success');
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos agregar las categorías sugeridas.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.addingSuggested.set(false);
     }
@@ -285,10 +310,10 @@ export class CategoriesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.budgetRepo.swapCategoryOrder(list[index], list[index - 1]);
-      await this.loadCategories(false);
+      await this.loadCategories();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos cambiar el orden.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -302,10 +327,10 @@ export class CategoriesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.budgetRepo.swapCategoryOrder(list[index], list[index + 1]);
-      await this.loadCategories(false);
+      await this.loadCategories();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos cambiar el orden.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -331,10 +356,10 @@ export class CategoriesPage implements ViewWillEnter {
       );
       await this.budgetRepo.createCategory(id, this.id(), name, maxOrder + 1);
       this.pendingCategoryIds.delete(name.trim().toLowerCase());
-      await this.loadCategories(false);
+      await this.loadCategories();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos crear la categoría.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -344,10 +369,10 @@ export class CategoriesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.budgetRepo.renameCategory(id, name);
-      await this.loadCategories(false);
+      await this.loadCategories();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos renombrar la categoría.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -357,25 +382,12 @@ export class CategoriesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.budgetRepo.removeCategory(id);
-      await this.loadCategories(false);
+      await this.loadCategories();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos borrar la categoría.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success' | 'medium',
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

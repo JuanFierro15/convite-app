@@ -22,7 +22,6 @@ import {
   IonSpinner,
   IonTitle,
   IonToolbar,
-  ToastController,
   ViewWillEnter,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -37,6 +36,9 @@ import {
 } from 'ionicons/icons';
 import {
   EventContextService,
+  EventRow,
+  NoticeService,
+  ScreenLoad,
   TeamProfileRow,
   TeamProfilesRepository,
   newId,
@@ -72,17 +74,20 @@ export class ProfilesPage implements ViewWillEnter {
   private readonly profilesRepo = inject(TeamProfilesRepository);
   private readonly router = inject(Router);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   readonly id = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly teamId = signal<string | null>(null);
   readonly profiles = signal<TeamProfileRow[]>([]);
   readonly canManage = signal<boolean>(false);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly busy = signal<boolean>(false);
   private readonly pendingProfileIds = new Map<string, string>();
+  private loadedEventId: string | null = null;
+  private lastEvent: EventRow | null = null;
 
   readonly activeProfiles = computed<TeamProfileRow[]>(() =>
     this.profiles().filter((p) => p.archived_at === null),
@@ -110,28 +115,67 @@ export class ProfilesPage implements ViewWillEnter {
 
   async ionViewWillEnter(): Promise<void> {
     const eventId = this.id();
-    this.loading.set(true);
-    this.error.set(null);
+    if (this.loadedEventId !== null && this.loadedEventId !== eventId) {
+      this.screenLoad.reset();
+      this.lastEvent = null;
+      this.teamId.set(null);
+      this.profiles.set([]);
+      this.canManage.set(false);
+    }
+    this.loadedEventId = eventId;
 
+    if (!this.screenLoad.hasLoadedOnce) {
+      this.loading.set(true);
+      this.error.set(null);
+    }
+
+    let handledByRun = false;
     try {
       await this.eventContext.load(eventId);
+      if (this.id() !== eventId) {
+        return;
+      }
+
+      const contextError = this.eventContext.error();
+      if (contextError) {
+        if (!this.screenLoad.hasLoadedOnce) {
+          this.error.set(contextError);
+        } else {
+          await this.notice.show(contextError, 'danger');
+        }
+        return;
+      }
+
       if (this.eventContext.role() !== 'owner') {
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
         return;
       }
 
-      const teamId = this.eventContext.event()?.team_id ?? null;
+      const currentEvent = this.eventContext.event();
+      if (currentEvent?.id === eventId) {
+        this.lastEvent = currentEvent;
+      }
+      const teamId =
+        (currentEvent?.id === eventId ? currentEvent : this.lastEvent)?.team_id ?? null;
       this.teamId.set(teamId);
       if (!teamId) {
-        this.loading.set(false);
         return;
       }
 
-      await this.loadProfiles(true);
+      handledByRun = true;
+      await this.loadProfiles();
     } catch (err) {
       const message = toUserError(err, 'No pudimos cargar los perfiles.').message;
-      this.error.set(message);
-      this.loading.set(false);
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.error.set(message);
+      } else {
+        await this.notice.show(message, 'danger');
+      }
+    } finally {
+      // Si la pantalla ya cambió de evento, el indicador es de la carga nueva.
+      if (!handledByRun && !this.screenLoad.hasLoadedOnce && this.id() === eventId) {
+        this.loading.set(false);
+      }
     }
   }
 
@@ -141,43 +185,34 @@ export class ProfilesPage implements ViewWillEnter {
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } finally {
       (event.target as HTMLIonRefresherElement)?.complete();
     }
   }
 
-  async loadProfiles(showSpinner = false): Promise<void> {
+  async loadProfiles(): Promise<void> {
     const currentTeamId = this.teamId();
     if (!currentTeamId) {
       return;
     }
 
-    if (showSpinner) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-
-    try {
-      const [list, canManage] = await Promise.all([
-        this.profilesRepo.list(currentTeamId),
-        this.profilesRepo.canManage(this.id()),
-      ]);
-      this.profiles.set(list);
-      this.canManage.set(canManage);
-      this.error.set(null);
-    } catch (err) {
-      const message = toUserError(err, 'No pudimos cargar los perfiles.').message;
-      if (showSpinner) {
-        this.error.set(message);
-      } else {
-        await this.showToast(message, 'danger');
-      }
-    } finally {
-      if (showSpinner) {
-        this.loading.set(false);
-      }
-    }
+    const eventId = this.id();
+    await this.screenLoad.run({
+      fetch: async () => {
+        const [profiles, canManage] = await Promise.all([
+          this.profilesRepo.list(currentTeamId),
+          this.profilesRepo.canManage(eventId),
+        ]);
+        return { profiles, canManage };
+      },
+      apply: ({ profiles, canManage }) => {
+        this.profiles.set(profiles);
+        this.canManage.set(canManage);
+      },
+      errorMessage: (err) => toUserError(err, 'No pudimos cargar los perfiles.').message,
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   async openCreateProfileModal(): Promise<void> {
@@ -207,7 +242,7 @@ export class ProfilesPage implements ViewWillEnter {
           handler: (data: { name?: string }) => {
             const trimmed = data?.name?.trim();
             if (!trimmed) {
-              void this.showToast('Escribe un nombre.', 'danger');
+              void this.notice.show('Escribe un nombre.', 'danger');
               return false;
             }
             void this.createProfile(trimmed, creationId);
@@ -247,7 +282,7 @@ export class ProfilesPage implements ViewWillEnter {
           handler: (data: { name?: string }) => {
             const trimmed = data?.name?.trim();
             if (!trimmed) {
-              void this.showToast('Escribe un nombre.', 'danger');
+              void this.notice.show('Escribe un nombre.', 'danger');
               return false;
             }
             void this.renameProfile(profile.id, trimmed);
@@ -267,10 +302,10 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.setArchived(profile.id, true);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos archivar el perfil.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -283,10 +318,10 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.setArchived(profile.id, false);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos desarchivar el perfil.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -325,10 +360,10 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.swapOrder(actives[index], actives[index - 1]);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos cambiar el orden.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -342,10 +377,10 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.swapOrder(actives[index], actives[index + 1]);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos cambiar el orden.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -375,10 +410,10 @@ export class ProfilesPage implements ViewWillEnter {
       );
       await this.profilesRepo.create(id, currentTeamId, name, maxOrder + 1);
       this.pendingProfileIds.delete(name.trim().toLowerCase());
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos crear el perfil.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -388,10 +423,10 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.rename(id, name);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos renombrar el perfil.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
@@ -401,25 +436,12 @@ export class ProfilesPage implements ViewWillEnter {
     this.busy.set(true);
     try {
       await this.profilesRepo.remove(id);
-      await this.loadProfiles(false);
+      await this.loadProfiles();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos borrar el perfil.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.busy.set(false);
     }
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success' | 'medium',
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }
