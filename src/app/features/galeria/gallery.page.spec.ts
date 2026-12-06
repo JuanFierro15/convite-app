@@ -188,6 +188,7 @@ describe('GalleryPage', () => {
       ['event_photos'],
       expect.any(Function),
       expect.anything(),
+      expect.objectContaining({ isRelevantDelete: expect.any(Function) }),
     );
   });
 
@@ -370,5 +371,175 @@ describe('GalleryPage', () => {
         cssClass: 'photo-viewer-modal',
       }),
     );
+  });
+
+  describe('carga ordenada, errores y borrados de Realtime', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    function createPhoto(index: number, prefix = 'photo'): EventPhoto {
+      return {
+        ...samplePhotos[0],
+        id: `${prefix}-${index}`,
+        photoPath: `evt-1/${prefix}-${index}.jpg`,
+        thumbPath: `evt-1/${prefix}-${index}_thumb.jpg`,
+      };
+    }
+
+    it('C7: dos cargas (entrada y Realtime) en orden inverso dejan las fotos de la más nueva y sincronizan el visor', async () => {
+      const oldPhotos = [createPhoto(1, 'old'), createPhoto(2, 'old'), createPhoto(3, 'old')];
+      const newPhotos = [createPhoto(1, 'new'), createPhoto(2, 'new'), createPhoto(3, 'new')];
+
+      const syncPhotos = vi.fn();
+      PhotoViewerComponent.activeInstance = {
+        syncPhotos,
+      } as unknown as PhotoViewerComponent;
+
+      const firstLoad = createDeferred<EventPhoto[]>();
+      const secondLoad = createDeferred<EventPhoto[]>();
+      mockPhotosRepo.list
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(secondLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      secondLoad.resolve(newPhotos);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      firstLoad.resolve(oldPhotos);
+      await fixture.whenStable();
+
+      expect(component.photos().map((p) => p.id)).toEqual(['new-1', 'new-2', 'new-3']);
+      expect(component.photos()[1].id).toBe('new-2');
+      expect(component.photos()[2].id).toBe('new-3');
+      expect(syncPhotos).toHaveBeenCalledTimes(1);
+      expect(syncPhotos).toHaveBeenCalledWith(newPhotos);
+      expect(component.loading()).toBe(false);
+      expect(component.error()).toBeNull();
+    });
+
+    it('C8: recarga fallida con fotos conserva las fotos y muestra aviso, sin pantalla de error', async () => {
+      const initialPhotos = [createPhoto(1), createPhoto(2), createPhoto(3)];
+      mockPhotosRepo.list.mockResolvedValueOnce(initialPhotos);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.photos()).toHaveLength(3);
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      mockPhotosRepo.list.mockRejectedValueOnce(new Error('Falla temporal'));
+      const complete = vi.fn().mockResolvedValue(undefined);
+      await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+      fixture.detectChanges();
+
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(component.photos()[1].id).toBe('photo-2');
+      expect(component.photos()[2].id).toBe('photo-3');
+      expect(component.error()).toBeNull();
+      expect(fixture.debugElement.query(By.css('.gallery-error'))).toBeNull();
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'No pudimos cargar las fotos.',
+        color: 'danger',
+        duration: 3000,
+        position: 'bottom',
+      });
+    });
+
+    it('C8: primera carga fallida muestra error a pantalla completa sin aviso toast', async () => {
+      mockPhotosRepo.list.mockRejectedValueOnce(new Error('Falla inicial'));
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBe('No pudimos cargar las fotos.');
+      expect(fixture.debugElement.query(By.css('.gallery-error'))).not.toBeNull();
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    });
+
+    it('C10: isRelevantDelete filtra event_photos con todos los ids cargados (incluso fuera del recorte visible) y devuelve true para otras tablas', async () => {
+      const manyPhotos = Array.from({ length: 30 }, (_, i) => createPhoto(i + 1));
+      mockPhotosRepo.list.mockResolvedValueOnce(manyPhotos);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      expect(watchOptions?.isRelevantDelete).toBeTypeOf('function');
+
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('event_photos', 'photo-2')).toBe(true);
+      expect(isRelevant('event_photos', 'photo-30')).toBe(true);
+      expect(isRelevant('event_photos', 'photo-otro-evento')).toBe(false);
+      expect(isRelevant('tasks', 'task-1')).toBe(true);
+    });
+
+    it('C4: isRelevantDelete devuelve true para event_photos mientras la primera carga está pendiente o falló', async () => {
+      const pendingLoad = createDeferred<EventPhoto[]>();
+      mockPhotosRepo.list.mockReturnValueOnce(pendingLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+
+      expect(isRelevant('event_photos', 'cualquiera')).toBe(true);
+
+      pendingLoad.reject(new Error('Sin red'));
+      await fixture.whenStable();
+
+      expect(isRelevant('event_photos', 'cualquiera')).toBe(true);
+    });
+
+    it('C2: isRelevantDelete devuelve true para event_photos ajenos durante una recarga en curso y false al terminar', async () => {
+      const photos = [createPhoto(1), createPhoto(2)];
+      const reloadLoad = createDeferred<EventPhoto[]>();
+      mockPhotosRepo.list
+        .mockResolvedValueOnce(photos)
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('event_photos', 'photo-otro-evento')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('event_photos', 'photo-otro-evento')).toBe(true);
+
+      reloadLoad.resolve(photos);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('event_photos', 'photo-otro-evento')).toBe(false);
+    });
   });
 });

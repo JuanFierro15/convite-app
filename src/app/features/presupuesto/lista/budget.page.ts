@@ -32,7 +32,6 @@ import {
   IonToolbar,
   ModalController,
   RefresherCustomEvent,
-  ToastController,
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
@@ -48,11 +47,14 @@ import {
   BudgetSummary,
   CategoryBreakdown,
   EventContextService,
+  EventRow,
   ExpenseCategoryRow,
   ExpenseStatus,
   ExpenseWithPayments,
+  NoticeService,
   ProfileBreakdown,
   RealtimeService,
+  ScreenLoad,
   TeamProfileRow,
   TeamProfilesRepository,
   budgetSummary,
@@ -119,26 +121,28 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
   private readonly router = inject(Router);
   private readonly modalCtrl = inject(ModalController);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   readonly id = input.required<string>();
 
   readonly showsTaskDoneMark = showsTaskDoneMark;
 
+  private readonly screenLoad = new ScreenLoad();
   readonly budget = signal<number | null>(null);
   readonly expenses = signal<ExpenseWithPayments[]>([]);
   readonly categories = signal<ExpenseCategoryRow[]>([]);
   readonly profiles = signal<TeamProfileRow[]>([]);
   readonly canManage = signal<boolean>(false);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly filter = signal<ExpenseFilter>('all');
   readonly currentPage = signal<number>(1);
 
   readonly content = viewChild(IonContent);
   readonly expenseListStart = viewChild<ElementRef<HTMLElement>>('expenseListStart');
 
-  private hasLoadedOnce = false;
+  private loadedEventId: string | null = null;
+  private lastEvent: EventRow | null = null;
   private stopRealtime: (() => void) | null = null;
 
   readonly summary = computed<BudgetSummary>(() =>
@@ -193,8 +197,15 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async ionViewWillEnter(): Promise<void> {
+    const eventId = this.id();
     await this.initialize(false);
-    if (this.eventContext.role() !== 'owner') {
+    // Una carga buena ya confirmó el rol de propietario (solo ellos cargan datos aquí),
+    // así que un rol en null por una recarga fallida no corta la suscripción. Sin error,
+    // el rol en null es acceso perdido: initialize ya mandó al panel.
+    const role = this.eventContext.role();
+    const keptAfterFailedReload =
+      role === null && this.eventContext.error() !== null && this.screenLoad.hasLoadedOnce;
+    if (this.id() !== eventId || (role !== 'owner' && !keptAfterFailedReload)) {
       return;
     }
 
@@ -203,7 +214,7 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
       this.id(),
       ['tasks'],
       () => {
-        void this.loadData(false);
+        void this.loadData();
       },
       this.destroyRef,
     );
@@ -330,84 +341,97 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
     await modal.present();
     const { role } = await modal.onWillDismiss();
     if (role === 'saved') {
-      await this.loadData(false);
+      await this.loadData();
     }
   }
 
   private async initialize(forceContext: boolean): Promise<void> {
     const eventId = this.id();
+    if (this.loadedEventId !== null && this.loadedEventId !== eventId) {
+      this.screenLoad.reset();
+      this.lastEvent = null;
+      this.budget.set(null);
+      this.expenses.set([]);
+      this.categories.set([]);
+      this.profiles.set([]);
+      this.canManage.set(false);
+    }
+    this.loadedEventId = eventId;
 
-    if (!this.hasLoadedOnce) {
+    if (!this.screenLoad.hasLoadedOnce) {
       this.loading.set(true);
       this.error.set(null);
     }
 
+    let handledByRun = false;
     try {
       await this.eventContext.load(eventId, { force: forceContext });
+      if (this.id() !== eventId) {
+        return;
+      }
+
       const contextError = this.eventContext.error();
       if (contextError) {
-        if (!this.hasLoadedOnce) {
+        if (!this.screenLoad.hasLoadedOnce) {
           this.error.set(contextError);
         } else {
-          await this.showToast(contextError, 'danger');
+          await this.notice.show(contextError, 'danger');
         }
         return;
       }
 
+      const currentEvent = this.eventContext.event();
+      if (currentEvent?.id === eventId) {
+        this.lastEvent = currentEvent;
+      }
+
       if (this.eventContext.role() !== 'owner') {
-        await this.showToast('Solo los propietarios pueden ver el presupuesto.', 'danger');
+        await this.notice.show('Solo los propietarios pueden ver el presupuesto.', 'danger');
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
         return;
       }
 
-      await this.loadData(!this.hasLoadedOnce);
+      handledByRun = true;
+      await this.loadData();
     } finally {
-      this.loading.set(false);
-    }
-  }
-
-  private async loadData(showLoading: boolean): Promise<void> {
-    if (showLoading) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-
-    try {
-      const event = this.eventContext.event();
-      const teamId = event?.team_id;
-
-      const [budgetData, expensesData, categoriesData, profilesData, canManageData] =
-        await Promise.all([
-          this.budgetRepo.getBudget(this.id()),
-          this.budgetRepo.listExpenses(this.id()),
-          this.budgetRepo.listCategories(this.id()),
-          teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
-          teamId ? this.teamProfiles.canManage(this.id()) : Promise.resolve(false),
-        ]);
-
-      this.budget.set(budgetData);
-      this.expenses.set(expensesData);
-      this.categories.set(categoriesData);
-      this.profiles.set(profilesData);
-      this.canManage.set(canManageData);
-      this.currentPage.set(this.pagedExpenses().page);
-      this.hasLoadedOnce = true;
-      this.error.set(null);
-    } catch (err) {
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : 'No pudimos cargar el presupuesto.';
-      if (!this.hasLoadedOnce) {
-        this.error.set(message);
-      } else {
-        await this.showToast(message, 'danger');
-      }
-    } finally {
-      if (showLoading) {
+      // Si la pantalla ya cambió de evento, el indicador es de la carga nueva.
+      if (!handledByRun && !this.screenLoad.hasLoadedOnce && this.id() === eventId) {
         this.loading.set(false);
       }
     }
+  }
+
+  private async loadData(): Promise<void> {
+    const eventId = this.id();
+    const currentEvent = this.eventContext.event();
+    const resolvedEvent = currentEvent?.id === eventId ? currentEvent : this.lastEvent;
+    const teamId = resolvedEvent?.team_id;
+
+    await this.screenLoad.run({
+      fetch: async () => {
+        const [budget, expenses, categories, profiles, canManage] = await Promise.all([
+          this.budgetRepo.getBudget(eventId),
+          this.budgetRepo.listExpenses(eventId),
+          this.budgetRepo.listCategories(eventId),
+          teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
+          teamId ? this.teamProfiles.canManage(eventId) : Promise.resolve(false),
+        ]);
+        return { budget, expenses, categories, profiles, canManage };
+      },
+      apply: ({ budget, expenses, categories, profiles, canManage }) => {
+        this.budget.set(budget);
+        this.expenses.set(expenses);
+        this.categories.set(categories);
+        this.profiles.set(profiles);
+        this.canManage.set(canManage);
+        this.currentPage.set(this.pagedExpenses().page);
+      },
+      errorMessage: (err) =>
+        err instanceof Error && err.message
+          ? err.message
+          : 'No pudimos cargar el presupuesto.',
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   private scrollToExpenseListStart(): void {
@@ -444,18 +468,5 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
         // En entornos sin soporte de scroll no hace nada.
       }
     });
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success' | 'medium',
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

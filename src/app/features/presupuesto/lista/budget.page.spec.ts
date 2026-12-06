@@ -623,6 +623,7 @@ describe('BudgetPage', () => {
       expect.any(Function),
       expect.anything(),
     );
+    expect(mockRealtime.watch.mock.calls[0]).toHaveLength(4);
 
     const watchedTables = mockRealtime.watch.mock.calls[0][1] as string[];
     expect(watchedTables).toEqual(['tasks']);
@@ -632,5 +633,232 @@ describe('BudgetPage', () => {
 
     component.ionViewWillLeave();
     expect(unsubscribeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('si una carga al entrar y una por Realtime responden en orden inverso deja los datos de la más nueva', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    await component.ionViewWillEnter();
+    expect(onRealtimeChange).toBeDefined();
+
+    let resolveBudget1!: (value: number | null) => void;
+    let resolveExpenses1!: (value: ExpenseWithPayments[]) => void;
+    let resolveCategories1!: (value: ExpenseCategoryRow[]) => void;
+
+    let resolveBudget2!: (value: number | null) => void;
+    let resolveExpenses2!: (value: ExpenseWithPayments[]) => void;
+    let resolveCategories2!: (value: ExpenseCategoryRow[]) => void;
+
+    mockBudgetRepo.getBudget
+      .mockReturnValueOnce(
+        new Promise<number | null>((resolve) => {
+          resolveBudget1 = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<number | null>((resolve) => {
+          resolveBudget2 = resolve;
+        }),
+      );
+    mockBudgetRepo.listExpenses
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments[]>((resolve) => {
+          resolveExpenses1 = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments[]>((resolve) => {
+          resolveExpenses2 = resolve;
+        }),
+      );
+    mockBudgetRepo.listCategories
+      .mockReturnValueOnce(
+        new Promise<ExpenseCategoryRow[]>((resolve) => {
+          resolveCategories1 = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<ExpenseCategoryRow[]>((resolve) => {
+          resolveCategories2 = resolve;
+        }),
+      );
+
+    const newerCategories: ExpenseCategoryRow[] = [
+      { ...mockCategories[0], id: 'cat-new-1', name: 'Salón' },
+      { ...mockCategories[1], id: 'cat-new-2', name: 'Música' },
+    ];
+    const newerExpenses: ExpenseWithPayments[] = [
+      { ...mockExpenses[0], id: 'exp-new-1', description: 'Gasto nuevo 1', amount_cop: 100000, payments: [] },
+      { ...mockExpenses[1], id: 'exp-new-2', description: 'Gasto nuevo 2', amount_cop: 200000, payments: [] },
+      { ...mockExpenses[2], id: 'exp-new-3', description: 'Gasto nuevo 3', amount_cop: 300000, payments: [] },
+    ];
+
+    const enterPromise = component.ionViewWillEnter();
+    await Promise.resolve();
+    onRealtimeChange?.();
+
+    resolveBudget2(2500000);
+    resolveExpenses2(newerExpenses);
+    resolveCategories2(newerCategories);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    resolveBudget1(900000);
+    resolveExpenses1([mockExpenses[0]]);
+    resolveCategories1([mockCategories[0]]);
+    await enterPromise;
+
+    expect(component.budget()).toBe(2500000);
+    expect(component.expenses()).toEqual(newerExpenses);
+    expect(component.expenses()[1].description).toBe('Gasto nuevo 2');
+    expect(component.expenses()[2].description).toBe('Gasto nuevo 3');
+    expect(component.categories()).toEqual(newerCategories);
+    expect(component.categories()[1].name).toBe('Música');
+    expect(component.error()).toBeNull();
+  });
+
+  it('una recarga por Realtime fallida conserva los gastos y muestra aviso', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    await component.ionViewWillEnter();
+    mockBudgetRepo.listExpenses.mockRejectedValueOnce(new Error('Falla en Realtime'));
+
+    onRealtimeChange?.();
+    await vi.waitFor(() => {
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Falla en Realtime',
+          color: 'danger',
+          duration: 3000,
+        }),
+      );
+    });
+
+    expect(component.error()).toBeNull();
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(component.expenses()[1].description).toBe('Globos y flores');
+    expect(component.expenses()[2].description).toBe('Torta');
+    expect(component.budget()).toBe(1000000);
+    expect(component.categories()).toEqual(mockCategories);
+  });
+
+  it('si falla EventContextService.load al refrescar conserva los datos, el teamId y muestra aviso', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledWith('team-1');
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Error de conexión del evento');
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as Parameters<
+      BudgetPage['handleRefresh']
+    >[0]);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Error de conexión del evento',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+    expect(component.error()).toBeNull();
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(component.budget()).toBe(1000000);
+
+    onRealtimeChange?.();
+    await vi.waitFor(() => {
+      expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(2);
+    });
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+  });
+
+  it('con una carga buena, al volver a entrar con el contexto fallando y role en null vuelve a suscribirse', async () => {
+    await component.ionViewWillEnter();
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+    component.ionViewWillLeave();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al volver.');
+    });
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBeNull();
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(2);
+    expect(mockRealtime.watch).toHaveBeenLastCalledWith(
+      'evt-1',
+      ['tasks'],
+      expect.any(Function),
+      expect.anything(),
+    );
+  });
+
+  it('con una carga buena, si vuelve a entrar sin acceso (role en null sin error) va al panel y no se suscribe', async () => {
+    await component.ionViewWillEnter();
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+    component.ionViewWillLeave();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+    await component.ionViewWillEnter();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+  });
+
+  it('una ayudante sin carga buena no se suscribe a realtime', async () => {
+    mockEventContext.role.set('helper');
+    mockEventContext.isOwner.set(false);
+
+    await component.ionViewWillEnter();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockRealtime.watch).not.toHaveBeenCalled();
+  });
+
+  it('sin carga buena y con el contexto fallando (role en null) no se suscribe a realtime', async () => {
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al entrar.');
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBe('Sin red al entrar.');
+    expect(mockRealtime.watch).not.toHaveBeenCalled();
   });
 });

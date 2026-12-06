@@ -353,4 +353,170 @@ describe('ProfilesPage', () => {
     });
     expect(mockProfilesRepo.list).not.toHaveBeenCalled();
   });
+
+  it('primera entrada muestra indicador de carga y, si falla, muestra el error a pantalla completa y permite reintentar', async () => {
+    let rejectFirst!: (err: unknown) => void;
+    mockProfilesRepo.list.mockReturnValueOnce(
+      new Promise<TeamProfileRow[]>((_resolve, reject) => {
+        rejectFirst = reject;
+      }),
+    );
+
+    const enterPromise = component.ionViewWillEnter();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(true);
+    expect(fixture.debugElement.query(By.css('.loading-state'))).not.toBeNull();
+
+    rejectFirst(new Error('Falla inicial de perfiles'));
+    await enterPromise;
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(component.error()).toBe('No pudimos cargar los perfiles.');
+    const emptyState = fixture.debugElement.query(By.css('app-empty-state'));
+    expect(emptyState).not.toBeNull();
+    expect(emptyState.nativeElement.textContent).toContain('No pudimos cargar los perfiles.');
+
+    component.retryLoad();
+    await vi.waitFor(() => expect(component.profiles()).toEqual(allSampleProfiles));
+    fixture.detectChanges();
+
+    expect(component.error()).toBeNull();
+    expect(component.profiles()[1].name).toBe('Laura');
+    expect(component.profiles()[2].name).toBe('Mamá');
+  });
+
+  it('al volver a entrar con datos no muestra indicador y, si falla, conserva la lista, deja error en null y muestra aviso', async () => {
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    let rejectReload!: (err: unknown) => void;
+    mockProfilesRepo.list.mockReturnValueOnce(
+      new Promise<TeamProfileRow[]>((_resolve, reject) => {
+        rejectReload = reject;
+      }),
+    );
+
+    const reloadPromise = component.ionViewWillEnter();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(fixture.debugElement.query(By.css('.loading-state'))).toBeNull();
+    expect(fixture.debugElement.queryAll(By.css('.profile-card')).length).toBe(3);
+
+    rejectReload(new Error('Falla al recargar perfiles'));
+    await reloadPromise;
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(component.error()).toBeNull();
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.profiles()[1].name).toBe('Laura');
+    expect(component.profiles()[2].name).toBe('Mamá');
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'No pudimos cargar los perfiles.',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
+
+  it('si dos recargas responden en orden inverso conserva los perfiles de la más nueva', async () => {
+    await component.ionViewWillEnter();
+
+    let resolveFirst!: (value: TeamProfileRow[]) => void;
+    let resolveSecond!: (value: TeamProfileRow[]) => void;
+    mockProfilesRepo.list
+      .mockReturnValueOnce(
+        new Promise<TeamProfileRow[]>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<TeamProfileRow[]>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+    const newerProfiles: TeamProfileRow[] = [
+      { ...allSampleProfiles[0], id: 'prof-10', name: 'Sofía' },
+      { ...allSampleProfiles[1], id: 'prof-11', name: 'Mateo' },
+      { ...allSampleProfiles[2], id: 'prof-12', name: 'Abuela' },
+    ];
+
+    const firstReload = component.ionViewWillEnter();
+    await Promise.resolve();
+    const secondReload = component.handleRefresh(new CustomEvent('ionRefresh'));
+
+    resolveSecond(newerProfiles);
+    await secondReload;
+
+    resolveFirst([allSampleProfiles[0]]);
+    await firstReload;
+
+    expect(component.profiles()).toEqual(newerProfiles);
+    expect(component.profiles()[1].name).toBe('Mateo');
+    expect(component.profiles()[2].name).toBe('Abuela');
+  });
+
+  it('si EventContextService.load falla al volver a entrar conserva teamId y perfiles y muestra aviso', async () => {
+    await component.ionViewWillEnter();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Error de contexto en perfiles');
+    });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.error()).toBeNull();
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Error de contexto en perfiles',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
+
+  it('handleRefresh sin teamId tras fallar el contexto en la primera entrada reintenta la entrada completa', async () => {
+    const savedEvent = mockEventContext.event();
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin señal.');
+    });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.error()).toBe('Sin señal.');
+    expect(component.teamId()).toBeNull();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalled();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(savedEvent);
+      mockEventContext.role.set('owner');
+      mockEventContext.error.set(null);
+    });
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.error()).toBeNull();
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
 });

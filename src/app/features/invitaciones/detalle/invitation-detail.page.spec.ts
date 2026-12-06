@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { AlertController, ModalController } from '@ionic/angular';
+import { AlertController, ModalController, ToastController } from '@ionic/angular';
 import {
   AuthService,
   EventContextService,
@@ -11,6 +11,7 @@ import {
   InvitationWithGuests,
   InvitationsRepository,
   RealtimeService,
+  RealtimeTable,
   UserError,
 } from '../../../core';
 import { InvitationActionsService } from '../invitation-actions.service';
@@ -24,6 +25,7 @@ describe('InvitationDetailPage', () => {
   let mockModal: { present: ReturnType<typeof vi.fn>; onDidDismiss: ReturnType<typeof vi.fn> };
   let mockAlertCtrl: { create: ReturnType<typeof vi.fn> };
   let mockAlert: { present: ReturnType<typeof vi.fn>; onDidDismiss: ReturnType<typeof vi.fn> };
+  let mockToastCtrl: { create: ReturnType<typeof vi.fn> };
   let mockEventContext: {
     event: ReturnType<typeof signal<EventRow | null>>;
     role: ReturnType<typeof signal<EventRole | null>>;
@@ -95,6 +97,11 @@ describe('InvitationDetailPage', () => {
     mockAlertCtrl = {
       create: vi.fn().mockResolvedValue(mockAlert),
     };
+    mockToastCtrl = {
+      create: vi.fn().mockResolvedValue({
+        present: vi.fn().mockResolvedValue(undefined),
+      }),
+    };
     mockEventContext = {
       event: signal(null),
       role: signal('owner'),
@@ -129,6 +136,7 @@ describe('InvitationDetailPage', () => {
         provideRouter([]),
         { provide: ModalController, useValue: mockModalCtrl },
         { provide: AlertController, useValue: mockAlertCtrl },
+        { provide: ToastController, useValue: mockToastCtrl },
         { provide: EventContextService, useValue: mockEventContext },
         { provide: InvitationsRepository, useValue: mockInvitationsRepo },
         { provide: AuthService, useValue: mockAuth },
@@ -348,5 +356,228 @@ describe('InvitationDetailPage', () => {
       '.loading-container ion-spinner',
     );
     expect(spinner?.getAttribute('aria-label')).toBe('Cargando');
+  });
+
+  describe('carga segura, recargas fallidas y borrados de Realtime', () => {
+    function deferred<T>(): {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+      reject: (err: unknown) => void;
+    } {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    const secondInvitation: InvitationWithGuests = {
+      ...sampleInvitation,
+      id: 'inv-2',
+      group_name: 'Familia Nueva',
+      code: 'NEW2345678',
+      guests: [
+        { ...sampleInvitation.guests[0], id: 'g-21', invitation_id: 'inv-2', full_name: 'Persona A' },
+        { ...sampleInvitation.guests[0], id: 'g-22', invitation_id: 'inv-2', full_name: 'Persona B' },
+        { ...sampleInvitation.guests[0], id: 'g-23', invitation_id: 'inv-2', full_name: 'Persona C' },
+      ],
+    };
+
+    it('C9: al cambiar de invitación con una carga anterior en curso descarta la respuesta vieja y muestra la nueva', async () => {
+      const firstRequest = deferred<InvitationWithGuests>();
+      const secondRequest = deferred<InvitationWithGuests>();
+      mockInvitationsRepo.get
+        .mockReturnValueOnce(firstRequest.promise)
+        .mockReturnValueOnce(secondRequest.promise);
+
+      component.ionViewWillEnter();
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      component.ionViewWillEnter();
+
+      secondRequest.resolve(secondInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      firstRequest.resolve(sampleInvitation);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.invitation()?.id).toBe('inv-2');
+      expect(component.invitation()?.group_name).toBe('Familia Nueva');
+      expect(component.error()).toBeNull();
+      expect(component.loading()).toBe(false);
+    });
+
+    it('C9: si se cambia de invitación y la anterior responde antes o falla después, igualmente se descarta', async () => {
+      const firstRequest = deferred<InvitationWithGuests>();
+      const secondRequest = deferred<InvitationWithGuests>();
+      mockInvitationsRepo.get
+        .mockReturnValueOnce(firstRequest.promise)
+        .mockReturnValueOnce(secondRequest.promise);
+
+      component.ionViewWillEnter();
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      component.ionViewWillEnter();
+
+      firstRequest.reject(new Error('fallo viejo'));
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(component.error()).toBeNull();
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      secondRequest.resolve(secondInvitation);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(component.invitation()?.id).toBe('inv-2');
+    });
+
+    it('C2: dos cargas de la misma invitación que responden en orden inverso dejan la más nueva', async () => {
+      const enterLoad = deferred<InvitationWithGuests>();
+      const realtimeLoad = deferred<InvitationWithGuests>();
+      mockInvitationsRepo.get
+        .mockReturnValueOnce(enterLoad.promise)
+        .mockReturnValueOnce(realtimeLoad.promise);
+
+      component.ionViewWillEnter();
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      const updatedInvitation: InvitationWithGuests = {
+        ...sampleInvitation,
+        group_name: 'Familia Actualizada',
+      };
+
+      realtimeLoad.resolve(updatedInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      enterLoad.resolve(sampleInvitation);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(component.invitation()?.group_name).toBe('Familia Actualizada');
+    });
+
+    it('C3: una recarga fallida con datos conserva la invitación y muestra el aviso en danger', async () => {
+      mockInvitationsRepo.get.mockResolvedValueOnce(secondInvitation);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      mockInvitationsRepo.get.mockRejectedValueOnce(new UserError('Sin conexión temporal.'));
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.invitation()?.id).toBe('inv-2');
+      expect(component.invitation()?.guests[1].id).toBe('g-22');
+      expect(component.invitation()?.guests[2].id).toBe('g-23');
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'Sin conexión temporal.',
+        color: 'danger',
+        duration: 3000,
+        position: 'bottom',
+      });
+    });
+
+    it('C3: tras cambiar a otra invitación, un fallo en la primera carga de la nueva muestra error a pantalla completa', async () => {
+      mockInvitationsRepo.get.mockResolvedValueOnce(sampleInvitation);
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      mockInvitationsRepo.get.mockRejectedValueOnce(new Error('network error'));
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.invitation()).toBeNull();
+      expect(component.error()).toBe('No pudimos cargar la invitación. Inténtalo de nuevo.');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      mockInvitationsRepo.get.mockResolvedValueOnce(secondInvitation);
+      await component.retryLoad();
+      expect(component.error()).toBeNull();
+      expect(component.invitation()?.id).toBe('inv-2');
+    });
+
+    it('C10 y C4: isRelevantDelete solo acepta la invitación abierta, sus personas y tablas sin ids cargados', async () => {
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      mockInvitationsRepo.get.mockResolvedValueOnce(secondInvitation);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const options = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: RealtimeTable, id: string) => boolean;
+      };
+      expect(options?.isRelevantDelete).toBeTypeOf('function');
+
+      expect(options.isRelevantDelete!('invitations', 'inv-2')).toBe(true);
+      expect(options.isRelevantDelete!('invitations', 'inv-1')).toBe(false);
+
+      expect(options.isRelevantDelete!('guests', 'g-22')).toBe(true);
+      expect(options.isRelevantDelete!('guests', 'g-23')).toBe(true);
+      expect(options.isRelevantDelete!('guests', 'g-ajeno')).toBe(false);
+
+      expect(options.isRelevantDelete!('tasks', 'tsk-1')).toBe(true);
+    });
+
+    it('C2 y C3: isRelevantDelete devuelve true para ids ajenos y guests antes de cargar la invitación y durante una recarga, y false en reposo', async () => {
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      const firstLoad = deferred<InvitationWithGuests>();
+      const reloadLoad = deferred<InvitationWithGuests>();
+      mockInvitationsRepo.get
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+
+      const options = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: RealtimeTable, id: string) => boolean;
+      };
+      const isRelevant = options.isRelevantDelete!;
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(true);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+      firstLoad.resolve(secondInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(false);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(true);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+      reloadLoad.resolve(secondInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(false);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+      // Si cambia el invitationId antes de cargar la nueva invitación, guests también devuelve true.
+      fixture.componentRef.setInput('invitationId', 'inv-otra');
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+    });
   });
 });

@@ -26,7 +26,6 @@ import {
   IonTitle,
   IonToolbar,
   ModalController,
-  ToastController,
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
@@ -42,7 +41,10 @@ import {
 import {
   BudgetRepository,
   EventContextService,
+  EventRow,
+  NoticeService,
   RealtimeService,
+  ScreenLoad,
   TaskExpenseLink,
   TaskGroups,
   TaskProfileFilter,
@@ -99,20 +101,21 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
   private readonly realtime = inject(RealtimeService);
   private readonly modalCtrl = inject(ModalController);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly id = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly today = signal<string>(toBogotaDateInput(new Date()));
   readonly tasks = signal<TaskRow[]>([]);
   readonly profiles = signal<TeamProfileRow[]>([]);
   readonly links = signal<TaskExpenseLink[]>([]);
   readonly canManage = signal<boolean>(false);
 
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
 
   readonly selectedFilter = signal<TaskProfileFilter>('all');
   readonly showDone = signal<boolean>(false);
@@ -124,9 +127,29 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
   readonly taskListStart = viewChild<ElementRef<HTMLDivElement>>('taskListStart');
 
   private stopRealtime: (() => void) | null = null;
-  private hasLoadedOnce = false;
+  private activeEventId: string | null = null;
+  private readonly lastEvent = signal<EventRow | null>(null);
+  private readonly lastIsOwner = signal<boolean>(false);
 
-  readonly isOwner = this.eventContext.isOwner;
+  readonly currentEvent = computed<EventRow | null>(() => {
+    const ctxEvent = this.eventContext.event();
+    if (ctxEvent && ctxEvent.id === this.id()) {
+      return ctxEvent;
+    }
+    const saved = this.lastEvent();
+    return saved && saved.id === this.id() ? saved : null;
+  });
+
+  readonly isOwner = computed<boolean>(() => {
+    const ctxEvent = this.eventContext.event();
+    if (ctxEvent && ctxEvent.id === this.id()) {
+      return this.eventContext.isOwner();
+    }
+    if (this.lastEvent()?.id === this.id()) {
+      return this.lastIsOwner();
+    }
+    return this.eventContext.isOwner();
+  });
 
   readonly linksMap = computed<Map<string, TaskExpenseLink>>(() => {
     const map = new Map<string, TaskExpenseLink>();
@@ -198,8 +221,10 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
     const eventId = this.id();
     this.today.set(toBogotaDateInput(new Date()));
 
-    if (this.eventContext.event()?.id !== eventId) {
-      this.hasLoadedOnce = false;
+    if (this.activeEventId !== null && this.activeEventId !== eventId) {
+      this.screenLoad.reset();
+      this.lastEvent.set(null);
+      this.lastIsOwner.set(false);
       this.tasks.set([]);
       this.profiles.set([]);
       this.links.set([]);
@@ -207,6 +232,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       this.currentPage.set(1);
       this.expandedTaskIds.set(new Set());
     }
+    this.activeEventId = eventId;
 
     void this.initialize(eventId);
 
@@ -215,9 +241,20 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       eventId,
       ['tasks'],
       () => {
-        void this.loadData(false);
+        void this.reloadOrInitialize();
       },
       this.destroyRef,
+      {
+        isRelevantDelete: (table, id) => {
+          if (!this.screenLoad.hasLoadedOnce || this.screenLoad.busy) {
+            return true;
+          }
+          if (table === 'tasks') {
+            return this.tasks().some((task) => task.id === id);
+          }
+          return true;
+        },
+      },
     );
   }
 
@@ -232,99 +269,122 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      this.today.set(toBogotaDateInput(new Date()));
-      await this.loadData(false);
+      await this.reloadOrInitialize();
     } finally {
       const target = event.target as HTMLIonRefresherElement | null;
       await target?.complete();
     }
   }
 
-  private async initialize(eventId: string): Promise<void> {
-    if (!this.hasLoadedOnce) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-
-    try {
-      await this.eventContext.load(eventId, { force: !this.hasLoadedOnce });
-      const contextError = this.eventContext.error();
-      if (contextError) {
-        if (!this.hasLoadedOnce) {
-          this.error.set(contextError);
-        } else {
-          await this.showToast(contextError, 'danger');
-        }
-        return;
-      }
-
-      await this.loadData(!this.hasLoadedOnce);
-    } finally {
-      this.loading.set(false);
+  // Sin evento cargado, loadData tomaría el rol de ayudante y quitaría el error.
+  private async reloadOrInitialize(): Promise<void> {
+    if (this.currentEvent() === null) {
+      await this.initialize(this.id());
+    } else {
+      await this.loadData();
     }
   }
 
-  private async loadData(showLoading: boolean): Promise<void> {
-    const eventId = this.id();
-    this.today.set(toBogotaDateInput(new Date()));
-
-    if (showLoading) {
-      this.loading.set(true);
-      this.error.set(null);
+  private async initialize(eventId: string): Promise<void> {
+    if (!this.screenLoad.hasLoadedOnce) {
+      this.screenLoad.loading.set(true);
+      this.screenLoad.error.set(null);
     }
 
     try {
-      const event = this.eventContext.event();
-      const teamId = event?.team_id;
-
-      const tasksPromise = this.tasksRepo.list(eventId);
-      const profilesPromise = teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]);
-
-      if (this.isOwner()) {
-        const [tasksData, profilesData, linksData, canManageData] = await Promise.all([
-          tasksPromise,
-          profilesPromise,
-          this.budgetRepo.linksForTasks(eventId),
-          this.teamProfiles.canManage(eventId),
-        ]);
-        this.tasks.set(tasksData);
-        this.profiles.set(profilesData);
-        this.links.set(linksData);
-        this.canManage.set(canManageData);
-      } else {
-        const [tasksData, profilesData] = await Promise.all([tasksPromise, profilesPromise]);
-        this.tasks.set(tasksData);
-        this.profiles.set(profilesData);
-        this.links.set([]);
-        this.canManage.set(false);
-      }
-
-      this.hasLoadedOnce = true;
-      this.error.set(null);
-      this.currentPage.set(this.pagedPending().page);
-      const existingTaskIds = new Set(this.tasks().map((t) => t.id));
-      this.expandedTaskIds.update((current) => {
-        const next = new Set<string>();
-        for (const taskId of current) {
-          if (existingTaskIds.has(taskId)) {
-            next.add(taskId);
-          }
-        }
-        return next;
-      });
+      await this.eventContext.load(eventId, { force: !this.screenLoad.hasLoadedOnce });
     } catch (err) {
+      if (this.id() !== eventId) {
+        return;
+      }
       const message =
         err instanceof Error && err.message ? err.message : 'No pudimos cargar las tareas.';
-      if (!this.hasLoadedOnce) {
-        this.error.set(message);
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(message);
+        this.screenLoad.loading.set(false);
       } else {
-        await this.showToast(message, 'danger');
+        await this.notice.show(message, 'danger', { duration: 3500 });
       }
-    } finally {
-      if (showLoading) {
-        this.loading.set(false);
-      }
+      return;
     }
+
+    if (this.id() !== eventId) {
+      return;
+    }
+
+    const contextError = this.eventContext.error();
+    if (contextError) {
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(contextError);
+        this.screenLoad.loading.set(false);
+      } else {
+        await this.notice.show(contextError, 'danger', { duration: 3500 });
+      }
+      return;
+    }
+
+    const loadedEvent = this.eventContext.event();
+    if (loadedEvent && loadedEvent.id === eventId) {
+      this.lastEvent.set(loadedEvent);
+      this.lastIsOwner.set(this.eventContext.isOwner());
+    }
+
+    await this.loadData();
+  }
+
+  private async loadData(): Promise<void> {
+    const eventId = this.id();
+    const today = toBogotaDateInput(new Date());
+    const owner = this.isOwner();
+    const teamId = this.currentEvent()?.team_id;
+
+    await this.screenLoad.run({
+      fetch: async () => {
+        const tasksPromise = this.tasksRepo.list(eventId);
+        const profilesPromise = teamId
+          ? this.teamProfiles.list(teamId)
+          : Promise.resolve<TeamProfileRow[]>([]);
+
+        if (owner) {
+          const [tasks, profiles, links, canManage] = await Promise.all([
+            tasksPromise,
+            profilesPromise,
+            this.budgetRepo.linksForTasks(eventId),
+            this.teamProfiles.canManage(eventId),
+          ]);
+          return { tasks, profiles, links, canManage };
+        }
+
+        const [tasks, profiles] = await Promise.all([tasksPromise, profilesPromise]);
+        return {
+          tasks,
+          profiles,
+          links: [] as TaskExpenseLink[],
+          canManage: false,
+        };
+      },
+      apply: ({ tasks, profiles, links, canManage }) => {
+        this.today.set(today);
+        this.tasks.set(tasks);
+        this.profiles.set(profiles);
+        this.links.set(links);
+        this.canManage.set(canManage);
+        this.currentPage.set(this.pagedPending().page);
+        const existingTaskIds = new Set(tasks.map((t) => t.id));
+        this.expandedTaskIds.update((current) => {
+          const next = new Set<string>();
+          for (const taskId of current) {
+            if (existingTaskIds.has(taskId)) {
+              next.add(taskId);
+            }
+          }
+          return next;
+        });
+      },
+      errorMessage: (err) =>
+        err instanceof Error && err.message ? err.message : 'No pudimos cargar las tareas.',
+      onReloadError: (message) => this.notice.show(message, 'danger', { duration: 3500 }),
+    });
   }
 
   onFilterChange(event: CustomEvent): void {
@@ -476,7 +536,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       this.currentPage.set(this.pagedPending().page);
       const message =
         err instanceof Error && err.message ? err.message : 'Error al actualizar la tarea';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger', { duration: 3500 });
     } finally {
       this.updatingTaskIds.update((set) => {
         const next = new Set(set);
@@ -518,7 +578,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       canManageProfiles: this.canManage(),
     });
     if (result === 'saved') {
-      await this.loadData(false);
+      await this.loadData();
     }
   }
 
@@ -552,7 +612,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
     const { role } = await modal.onWillDismiss();
 
     if (role === 'saved') {
-      await this.loadData(false);
+      await this.loadData();
     } else if (role === 'delete' && task) {
       await this.confirmAndDeleteTask(task);
     }
@@ -634,21 +694,11 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
   private async executeDelete(taskId: string, deleteExpense: boolean): Promise<void> {
     try {
       await this.tasksRepo.remove(taskId, deleteExpense);
-      await this.loadData(false);
+      await this.loadData();
     } catch (err) {
       const message =
         err instanceof Error && err.message ? err.message : 'Error al borrar la tarea';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger', { duration: 3500 });
     }
-  }
-
-  private async showToast(message: string, color: 'danger' | 'success' = 'danger'): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3500,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

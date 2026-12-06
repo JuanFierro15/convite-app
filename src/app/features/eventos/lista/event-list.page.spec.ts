@@ -2,13 +2,55 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { AlertController } from '@ionic/angular';
+import { By } from '@angular/platform-browser';
 import {
   ArrivalStoreService,
   AuthService,
+  EventSummary,
   EventsRepository,
+  NoticeService,
   ThemeService,
 } from '../../../core';
+import { EmptyStateComponent } from '../../../shared';
 import { EventListPage } from './event-list.page';
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function makeSummary(id: string, name: string): EventSummary {
+  return {
+    event: {
+      id,
+      created_by: 'owner-1',
+      name,
+      event_type: 'baby_shower',
+      honoree_name: null,
+      theme_id: 'honey-bee',
+      starts_at: '2026-11-29T15:00:00-05:00',
+      venue_name: 'Salón Ejemplo',
+      venue_address: 'Calle 1 # 2-3',
+      city: 'Neiva',
+      map_url: null,
+      welcome_message: null,
+      rsvp_deadline: '2026-11-15T23:59:59-05:00',
+      team_id: null,
+      created_at: '2026-10-01T00:00:00-05:00',
+      updated_at: '2026-10-01T00:00:00-05:00',
+    },
+    role: 'owner',
+    counts: { accepted: 1, pending: 1, declined: 0, total: 2 },
+  };
+}
 
 describe('EventListPage', () => {
   let fixture: ComponentFixture<EventListPage>;
@@ -32,6 +74,7 @@ describe('EventListPage', () => {
   let mockRouter: {
     navigateByUrl: ReturnType<typeof vi.fn>;
   };
+  let mockNotice: { show: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     mockAuth = {
@@ -53,6 +96,7 @@ describe('EventListPage', () => {
     mockRouter = {
       navigateByUrl: vi.fn().mockResolvedValue(true),
     };
+    mockNotice = { show: vi.fn().mockResolvedValue(undefined) };
 
     await TestBed.configureTestingModule({
       imports: [EventListPage],
@@ -62,6 +106,7 @@ describe('EventListPage', () => {
         { provide: AlertController, useValue: mockAlertCtrl },
         { provide: EventsRepository, useValue: mockEventsRepo },
         { provide: Router, useValue: mockRouter },
+        { provide: NoticeService, useValue: mockNotice },
       ],
     }).compileComponents();
 
@@ -143,6 +188,78 @@ describe('EventListPage', () => {
 
       expect(component.error()).toBe('Sin conexión');
       expectIconTheme();
+    });
+  });
+
+  describe('loadEvents', () => {
+    it('C2: dos cargas que responden en orden inverso dejan los eventos de la más nueva', async () => {
+      const first = deferred<EventSummary[]>();
+      const second = deferred<EventSummary[]>();
+      mockEventsRepo.listMine
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+
+      const loadOld = component.loadEvents();
+      const loadNew = component.loadEvents();
+      second.resolve([makeSummary('e-1', 'Evento Nuevo 1'), makeSummary('e-2', 'Evento Nuevo 2')]);
+      await loadNew;
+      first.resolve([makeSummary('e-9', 'Evento Viejo')]);
+      await loadOld;
+
+      expect(component.events()).toHaveLength(2);
+      expect(component.events()[1].event.id).toBe('e-2');
+      expect(component.loading()).toBe(false);
+    });
+
+    it('C12: la primera carga fallida muestra el error a pantalla completa con Reintentar', async () => {
+      mockEventsRepo.listMine.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      await component.loadEvents();
+      fixture.detectChanges();
+
+      expect(component.error()).toBe('Sin conexión');
+      expect(mockNotice.show).not.toHaveBeenCalled();
+      const emptyState = fixture.debugElement.query(By.directive(EmptyStateComponent))
+        .componentInstance as EmptyStateComponent;
+      expect(emptyState.message()).toBe('Sin conexión');
+      expect(emptyState.actionLabel()).toBe('Reintentar');
+    });
+
+    it('C12: una recarga fallida con eventos muestra el aviso y conserva la lista', async () => {
+      mockEventsRepo.listMine.mockResolvedValueOnce([
+        makeSummary('e-1', 'Evento Uno'),
+        makeSummary('e-2', 'Evento Dos'),
+      ]);
+      await component.loadEvents();
+      mockEventsRepo.listMine.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      await component.loadEvents();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.events()).toHaveLength(2);
+      expect(component.events()[1].event.id).toBe('e-2');
+      expect(mockNotice.show).toHaveBeenCalledWith('Sin conexión', 'danger');
+      expect(fixture.debugElement.query(By.directive(EmptyStateComponent))).toBeNull();
+    });
+
+    it('usa el mensaje genérico cuando el error no trae mensaje', async () => {
+      mockEventsRepo.listMine.mockRejectedValueOnce(new Error(''));
+
+      await component.loadEvents();
+
+      expect(component.error()).toBe('No pudimos cargar tus eventos. Inténtalo de nuevo.');
+    });
+
+    it('Reintentar tras la primera carga fallida vuelve a cargar', async () => {
+      mockEventsRepo.listMine.mockRejectedValueOnce(new Error('Sin conexión'));
+      await component.loadEvents();
+      mockEventsRepo.listMine.mockResolvedValueOnce([makeSummary('e-1', 'Evento Uno')]);
+
+      await component.loadEvents();
+
+      expect(component.error()).toBeNull();
+      expect(component.events()).toHaveLength(1);
     });
   });
 

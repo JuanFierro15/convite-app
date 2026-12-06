@@ -2,7 +2,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { RouterLink, provideRouter } from '@angular/router';
-import { ToastController } from '@ionic/angular';
 import {
   ArrivalSessionService,
   BudgetRepository,
@@ -11,6 +10,7 @@ import {
   EventRow,
   EventsRepository,
   InvitationBatchRow,
+  NoticeService,
   RealtimeService,
   RsvpLogEntry,
   RsvpLogRepository,
@@ -90,7 +90,22 @@ function makeMockPhoto(id: string, overrides: Partial<EventPhoto> = {}): EventPh
   };
 }
 
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (err: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('EventDashboardPage - Arrivals & Attendance', () => {
+  let mockNotice: { show: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<EventDashboardPage>;
   let component: EventDashboardPage;
   let mockEventContext: {
@@ -130,6 +145,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   };
 
   beforeEach(async () => {
+    mockNotice = { show: vi.fn().mockResolvedValue(undefined) };
     mockEventContext = {
       event: signal(mockEvent),
       isOwner: signal(true),
@@ -179,6 +195,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
         { provide: RealtimeService, useValue: mockRealtime },
         { provide: PhotosRepository, useValue: mockPhotosRepo },
         { provide: PhotoCacheService, useValue: mockPhotoCache },
+        { provide: NoticeService, useValue: mockNotice },
       ],
     }).compileComponents();
 
@@ -461,8 +478,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   it('renders tasks card without summary and without error toast if list fails', async () => {
     mockEventContext.isOwner.set(true);
     mockTasksRepo.list.mockRejectedValue(new Error('Network error'));
-    const toastCtrl = TestBed.inject(ToastController);
-    const toastSpy = vi.spyOn(toastCtrl, 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -477,7 +492,139 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     );
     expect(tasksElement).toBeTruthy();
     expect(tasksElement?.nativeElement.querySelector('.access-card__summary')).toBeNull();
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
+  });
+
+  describe('cargas ordenadas', () => {
+    const newerAttendance: EventAttendance = {
+      rsvp: { accepted: 30, pending: 5, declined: 5, total: 40 },
+      arrivals: {
+        confirmed: 30,
+        arrivedConfirmed: 21,
+        arrivedUnconfirmed: 1,
+        arrivedTotal: 22,
+      },
+    };
+
+    async function settle(): Promise<void> {
+      await new Promise<void>((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('C11: una carga inicial y una de Realtime que responden en orden inverso dejan los conteos de la más nueva', async () => {
+      const initial = deferred<EventAttendance>();
+      const reload = deferred<EventAttendance>();
+      mockEventsRepo.attendanceFor
+        .mockReturnValueOnce(initial.promise)
+        .mockReturnValueOnce(reload.promise);
+
+      component.ionViewWillEnter();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+
+      reload.resolve(newerAttendance);
+      await settle();
+      initial.resolve(mockAttendance);
+      await settle();
+
+      expect(component.counts()).toEqual(newerAttendance.rsvp);
+      expect(component.arrivals()).toEqual(newerAttendance.arrivals);
+    });
+
+    it('una respuesta vieja de tareas y fotos tampoco pisa a la más nueva', async () => {
+      const oldTasks = deferred<TaskRow[]>();
+      const oldPhotos = deferred<EventPhoto[]>();
+      mockTasksRepo.list
+        .mockReturnValueOnce(oldTasks.promise)
+        .mockResolvedValueOnce([makeMockTask({ id: 'task-new' })]);
+      mockPhotosRepo.list
+        .mockReturnValueOnce(oldPhotos.promise)
+        .mockResolvedValueOnce([makeMockPhoto('p1'), makeMockPhoto('p2')]);
+
+      component.ionViewWillEnter();
+      await settle();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+      oldTasks.resolve([]);
+      oldPhotos.resolve([makeMockPhoto('p9')]);
+      await settle();
+
+      expect(component.tasks()?.map((task) => task.id)).toEqual(['task-new']);
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos()[1].id).toBe('p2');
+    });
+
+    it('las respuestas recientes viejas no pisan a las nuevas', async () => {
+      const oldRecent = deferred<{ total: number; items: RsvpLogEntry[] }>();
+      mockRsvpLogRepo.list
+        .mockReturnValueOnce(oldRecent.promise)
+        .mockResolvedValueOnce({ total: 7, items: [] });
+
+      component.ionViewWillEnter();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+      oldRecent.resolve({ total: 1, items: [] });
+      await settle();
+
+      expect(component.recentRsvpTotal()).toBe(7);
+    });
+
+    it('una recarga fallida con el evento en pantalla conserva los conteos y muestra el aviso', async () => {
+      component.ionViewWillEnter();
+      await settle();
+      mockEventsRepo.attendanceFor.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+
+      expect(component.counts()).toEqual(mockAttendance.rsvp);
+      expect(component.arrivals()).toEqual(mockAttendance.arrivals);
+      expect(mockNotice.show).toHaveBeenCalledWith('Sin conexión', 'danger');
+    });
+
+    it('sin evento cargado, un fallo del resumen no muestra aviso y el error del evento sigue a pantalla completa', async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.error.set('No pudimos cargar el evento.');
+      mockEventsRepo.attendanceFor.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      component.ionViewWillEnter();
+      await settle();
+
+      expect(mockNotice.show).not.toHaveBeenCalled();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        'No pudimos cargar el evento.',
+      );
+    });
+
+    it('una recarga fallida por Realtime con el contexto del evento fallando conserva el panel y muestra el aviso', async () => {
+      component.ionViewWillEnter();
+      await settle();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('Baby Shower Neiva');
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toContain('Baby Shower Neiva');
+      expect(component.error()).toBeNull();
+      expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
+    });
+
+    it('C13: no pasa isRelevantDelete a realtime.watch', () => {
+      component.ionViewWillEnter();
+
+      expect(mockRealtime.watch.mock.calls[0]).toHaveLength(4);
+    });
   });
 
   it('includes tasks, rsvp_log and event_photos in realtime watch', () => {
@@ -580,8 +727,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   it('renders budget card without summary and without error toast if committedTotal fails', async () => {
     mockEventContext.isOwner.set(true);
     mockBudgetRepo.committedTotal.mockRejectedValue(new Error('Fetch failed'));
-    const toastCtrl = TestBed.inject(ToastController);
-    const toastSpy = vi.spyOn(toastCtrl, 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -596,13 +741,12 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     );
     expect(budgetElement).toBeTruthy();
     expect(budgetElement?.nativeElement.querySelector('.access-card__summary')).toBeNull();
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
   });
 
   it('renders budget card without summary and without error toast if getBudget fails', async () => {
     mockBudgetRepo.getBudget.mockRejectedValue(new Error('Fetch failed'));
     mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
-    const toastSpy = vi.spyOn(TestBed.inject(ToastController), 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -611,7 +755,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-123');
     expect(component.budgetSummaryText()).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Presupuesto y gastos');
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
   });
 
   it('pide committedTotal sin esperar a que responda getBudget', async () => {
@@ -912,8 +1056,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
     it('renders card with title only and without toast when PhotosRepository.list fails, keeping rest of dashboard loaded', async () => {
       mockPhotosRepo.list.mockRejectedValue(new Error('Connection error'));
-      const toastCtrl = TestBed.inject(ToastController);
-      const toastSpy = vi.spyOn(toastCtrl, 'create');
 
       component.ionViewWillEnter();
       await fixture.whenStable();
@@ -922,7 +1064,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(mockPhotosRepo.list).toHaveBeenCalledWith('event-123');
       expect(component.photoCount()).toBeNull();
       expect(component.photoSummaryText()).toBeNull();
-      expect(toastSpy).not.toHaveBeenCalled();
+      expect(mockNotice.show).not.toHaveBeenCalled();
 
       expect(component.counts().total).toBe(40);
       expect(fixture.nativeElement.textContent).toContain('Resumen de asistencia');
@@ -1113,6 +1255,193 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
         component.ionViewWillLeave();
         vi.useRealTimers();
       }
+    });
+  });
+
+  describe('panel atado al evento de su id', () => {
+    const eventB: EventRow = {
+      ...mockEvent,
+      id: 'event-999',
+      name: 'Evento Ejemplo B',
+      rsvp_deadline: '2026-11-15T23:59:59-05:00',
+    };
+    const batchOfA: InvitationBatchRow = {
+      id: 'batch-a',
+      event_id: 'event-123',
+      name: 'Tanda de A',
+      rsvp_deadline: '2026-11-20T23:59:59-05:00',
+      created_at: '2026-10-02T00:00:00-05:00',
+    };
+
+    beforeEach(() => {
+      fixture.componentRef.setInput('id', 'event-999');
+    });
+
+    it('con el contexto en otro evento y sin carga buena, event es null, isOwner es false y no usa las tandas de A', () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+      mockEventContext.batches.set([batchOfA]);
+
+      expect(component.event()).toBeNull();
+      expect(component.isOwner()).toBe(false);
+      expect(component.deadlineDateText()).toBe('');
+    });
+
+    it('con una carga buena de B y después el contexto en A, conserva el evento, el rol y las tandas de B', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(false);
+      mockEventContext.batches.set([]);
+      await component.retryLoad();
+
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+      mockEventContext.batches.set([batchOfA]);
+
+      expect(component.event()?.id).toBe('event-999');
+      expect(component.isOwner()).toBe(false);
+      expect(component.deadlineDateText()).toBe('15 de noviembre');
+    });
+
+    it('cuando el contexto vuelve a B, usa de nuevo sus valores', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(false);
+      await component.retryLoad();
+
+      mockEventContext.event.set(mockEvent);
+      expect(component.event()?.id).toBe('event-999');
+
+      mockEventContext.event.set({ ...eventB, name: 'Evento Ejemplo B renombrado' });
+      mockEventContext.isOwner.set(true);
+      expect(component.event()?.name).toBe('Evento Ejemplo B renombrado');
+      expect(component.isOwner()).toBe(true);
+    });
+
+    it('en loadDashboard, si el contexto quedó en A, no pide el presupuesto con el rol de A', async () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+
+      await component.retryLoad();
+
+      expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
+      expect(mockBudgetRepo.committedTotal).not.toHaveBeenCalled();
+      expect(mockTasksRepo.list).toHaveBeenCalledWith('event-999');
+    });
+
+    it('en loadDashboard, si el contexto quedó en A, el presupuesto se pide según el rol de B', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(true);
+      await component.retryLoad();
+      mockBudgetRepo.getBudget.mockClear();
+      mockBudgetRepo.committedTotal.mockClear();
+
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(false);
+      await component.retryLoad();
+
+      expect(mockBudgetRepo.getBudget).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-999');
+      expect(mockBudgetRepo.committedTotal).toHaveBeenCalledWith('event-999');
+    });
+  });
+
+  describe('resúmenes que sobreviven a una recarga fallida', () => {
+    const goodPhotos = [makeMockPhoto('p1'), makeMockPhoto('p2')];
+
+    async function loadGoodOnce(): Promise<void> {
+      mockTasksRepo.list.mockResolvedValue([makeMockTask({ id: 't1', due_date: '2099-12-01' })]);
+      mockBudgetRepo.getBudget.mockResolvedValue(5_000_000);
+      mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
+      mockPhotosRepo.list.mockResolvedValue(goodPhotos);
+      await component.retryLoad();
+      await fixture.whenStable();
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(2);
+    }
+
+    it('si en la recarga fallan tareas, presupuesto y fotos, se conservan los tres resúmenes', async () => {
+      await loadGoodOnce();
+      const thumbnailsBefore = component.thumbnailUrls();
+      expect(Object.keys(thumbnailsBefore)).toEqual([
+        'event-123/p1_thumb.jpg',
+        'event-123/p2_thumb.jpg',
+      ]);
+
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p1', 'p2']);
+      expect(component.thumbnailUrls()).toEqual(thumbnailsBefore);
+      expect(mockNotice.show).not.toHaveBeenCalled();
+    });
+
+    it('en la primera carga con las tres consultas fallando, quedan null o vacíos', async () => {
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+
+      await component.retryLoad();
+
+      expect(component.tasks()).toBeNull();
+      expect(component.budgetSummaryText()).toBeNull();
+      expect(component.photoCount()).toBeNull();
+      expect(component.recentPhotos()).toEqual([]);
+      expect(component.thumbnailUrls()).toEqual({});
+    });
+
+    it('si en la recarga solo fallan las tareas, presupuesto y fotos sí se actualizan', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockResolvedValue(6_000_000);
+      mockBudgetRepo.committedTotal.mockResolvedValue(100);
+      mockPhotosRepo.list.mockResolvedValue([makeMockPhoto('p7'), makeMockPhoto('p8'), makeMockPhoto('p9')]);
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(`Van ${formatCop(100)} de ${formatCop(6_000_000)}`);
+      expect(component.photoCount()).toBe(3);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p7', 'p8', 'p9']);
+    });
+
+    it('si en la recarga solo fallan las fotos, tareas y presupuesto sí se actualizan', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockResolvedValue([]);
+      mockBudgetRepo.getBudget.mockResolvedValue(null);
+      mockBudgetRepo.committedTotal.mockResolvedValue(900_000);
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('Sin tareas');
+      expect(component.budgetSummaryText()).toBe(`Van ${formatCop(900_000)} en gastos`);
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p1', 'p2']);
+    });
+
+    it('si en la recarga solo falla el presupuesto, tareas y fotos sí se actualizan y el presupuesto se conserva', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockResolvedValue([]);
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockResolvedValue([]);
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('Sin tareas');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(0);
+      expect(component.recentPhotos()).toEqual([]);
     });
   });
 });

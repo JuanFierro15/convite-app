@@ -89,7 +89,10 @@ ion-segment-button {
 
 /* La franja de conexión publica su alto; así cada barra superior y cada hoja bajan lo que ella ocupa. */
 html.connection-banner-active {
-  --ion-safe-area-top: var(--convite-banner-height, env(safe-area-inset-top, 0px));
+  --ion-safe-area-top: var(
+    --convite-banner-height,
+    var(--safe-area-inset-top, env(safe-area-inset-top, 0px))
+  );
 }
 
 /* Avisos que no son fallas (por ejemplo, otra familia eligió primero): tono informativo, no rojo. */

@@ -473,6 +473,7 @@ describe('TasksPage', () => {
       ['tasks'],
       expect.any(Function),
       expect.anything(),
+      expect.objectContaining({ isRelevantDelete: expect.any(Function) }),
     );
 
     component.ionViewWillLeave();
@@ -735,5 +736,313 @@ describe('TasksPage', () => {
 
     component.onFilterChange(new CustomEvent('ionChange', { detail: { value: 'prof-1' } }));
     expect(component.currentPage()).toBe(1);
+  });
+
+  describe('carga ordenada, errores y borrados de Realtime', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('C7: dos cargas (entrada y Realtime) en orden inverso dejan los datos de la más nueva', async () => {
+      const oldTasks: TaskRow[] = [
+        { ...mockTasks[0], title: 'Vieja 1' },
+        { ...mockTasks[1], title: 'Vieja 2' },
+        { ...mockTasks[2], title: 'Vieja 3' },
+      ];
+      const newTasks: TaskRow[] = [
+        { ...mockTasks[0], title: 'Nueva 1' },
+        { ...mockTasks[1], title: 'Nueva 2' },
+        { ...mockTasks[2], title: 'Nueva 3' },
+      ];
+
+      const firstLoad = createDeferred<TaskRow[]>();
+      const secondLoad = createDeferred<TaskRow[]>();
+      mockTasksRepo.list
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(secondLoad.promise);
+      mockTeamProfilesRepo.canManage
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      secondLoad.resolve(newTasks);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      firstLoad.resolve(oldTasks);
+      await fixture.whenStable();
+
+      expect(component.tasks().map((t) => t.title)).toEqual(['Nueva 1', 'Nueva 2', 'Nueva 3']);
+      expect(component.tasks()[1].title).toBe('Nueva 2');
+      expect(component.tasks()[2].title).toBe('Nueva 3');
+      expect(component.canManage()).toBe(true);
+      expect(component.loading()).toBe(false);
+      expect(component.error()).toBeNull();
+    });
+
+    it('C3: primera carga fallida muestra error a pantalla completa y recarga fallida conserva tareas y avisa con 3500 ms', async () => {
+      mockTasksRepo.list.mockRejectedValueOnce(new Error('Sin red inicial'));
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBe('Sin red inicial');
+      expect(fixture.nativeElement.textContent).toContain('Sin red inicial');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      mockTasksRepo.list.mockResolvedValueOnce([...mockTasks]);
+      await component.retryLoad();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.tasks()).toHaveLength(3);
+
+      mockTasksRepo.list.mockRejectedValueOnce(new Error('Fallo al recargar tareas'));
+      const complete = vi.fn().mockResolvedValue(undefined);
+      await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+      fixture.detectChanges();
+
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(component.error()).toBeNull();
+      expect(component.tasks()[1].id).toBe('task-upcoming');
+      expect(component.tasks()[2].id).toBe('task-done');
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'Fallo al recargar tareas',
+        color: 'danger',
+        duration: 3500,
+        position: 'bottom',
+      });
+    });
+
+    it('C3: error del contexto de evento muestra pantalla completa antes de la primera carga y aviso tras cargar', async () => {
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.isOwner.set(false);
+        mockEventContext.error.set('Error de contexto inicial');
+      });
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBe('Error de contexto inicial');
+      expect(fixture.nativeElement.textContent).toContain('Error de contexto inicial');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(mockEvent);
+        mockEventContext.role.set('owner');
+        mockEventContext.isOwner.set(true);
+        mockEventContext.error.set(null);
+      });
+      await component.retryLoad();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.tasks()).toHaveLength(3);
+      expect(component.isOwner()).toBe(true);
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.isOwner.set(false);
+        mockEventContext.error.set('Error al recargar contexto');
+      });
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.tasks()[1].id).toBe('task-upcoming');
+      expect(component.tasks()[2].id).toBe('task-done');
+      expect(component.isOwner()).toBe(true);
+      expect(fixture.nativeElement.querySelector('.top-actions')).not.toBeNull();
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'Error al recargar contexto',
+        color: 'danger',
+        duration: 3500,
+        position: 'bottom',
+      });
+    });
+
+    it('C10: isRelevantDelete filtra tasks por ids cargados y devuelve true para otras tablas', async () => {
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      expect(watchOptions?.isRelevantDelete).toBeTypeOf('function');
+
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('tasks', 'task-upcoming')).toBe(true);
+      expect(isRelevant('tasks', 'task-done')).toBe(true);
+      expect(isRelevant('tasks', 'task-ajena')).toBe(false);
+      expect(isRelevant('guests', 'guest-1')).toBe(true);
+    });
+
+    it('C4: isRelevantDelete devuelve true para tasks mientras la primera carga está pendiente o falló', async () => {
+      const pendingLoad = createDeferred<TaskRow[]>();
+      mockTasksRepo.list.mockReturnValueOnce(pendingLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+
+      expect(isRelevant('tasks', 'cualquiera')).toBe(true);
+
+      pendingLoad.reject(new Error('Sin red'));
+      await fixture.whenStable();
+
+      expect(isRelevant('tasks', 'cualquiera')).toBe(true);
+    });
+
+    it('C2: isRelevantDelete devuelve true para tasks ajenos durante una recarga en curso y false al terminar', async () => {
+      const reloadLoad = createDeferred<TaskRow[]>();
+      mockTasksRepo.list
+        .mockResolvedValueOnce([...mockTasks])
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('tasks', 'task-ajena')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('tasks', 'task-ajena')).toBe(true);
+
+      reloadLoad.resolve([...mockTasks]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('tasks', 'task-ajena')).toBe(false);
+    });
+
+    describe('sin evento cargado, el aviso de Realtime y el refresher reintentan la entrada', () => {
+      async function settle(): Promise<void> {
+        for (let i = 0; i < 10; i += 1) {
+          await Promise.resolve();
+        }
+        await fixture.whenStable();
+      }
+
+      function failContextOnce(): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(null);
+          mockEventContext.role.set(null);
+          mockEventContext.isOwner.set(false);
+          mockEventContext.error.set('Sin señal.');
+        });
+      }
+
+      function succeedContextOnce(): void {
+        mockEventContext.load.mockImplementationOnce(async () => {
+          mockEventContext.event.set(mockEvent);
+          mockEventContext.role.set('owner');
+          mockEventContext.isOwner.set(true);
+          mockEventContext.error.set(null);
+        });
+      }
+
+      it('un aviso de Realtime vuelve a pedir el contexto y deja la vista de propietaria con sus perfiles', async () => {
+        failContextOnce();
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('Sin señal.');
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).not.toHaveBeenCalled();
+
+        succeedContextOnce();
+        const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+        realtimeCallback();
+        await settle();
+        fixture.detectChanges();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+        expect(component.error()).toBeNull();
+        expect(component.isOwner()).toBe(true);
+        expect(component.profiles().map((profile) => profile.id)).toEqual(['prof-1', 'prof-2']);
+        expect(component.tasks()).toHaveLength(3);
+        expect(fixture.nativeElement.querySelector('.top-actions')).not.toBeNull();
+      });
+
+      it('handleRefresh vuelve a pedir el contexto y deja la vista de propietaria con sus perfiles', async () => {
+        failContextOnce();
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBe('Sin señal.');
+
+        succeedContextOnce();
+        const complete = vi.fn().mockResolvedValue(undefined);
+        await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+        await settle();
+        fixture.detectChanges();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+        expect(complete).toHaveBeenCalledTimes(1);
+        expect(component.error()).toBeNull();
+        expect(component.isOwner()).toBe(true);
+        expect(component.profiles().map((profile) => profile.id)).toEqual(['prof-1', 'prof-2']);
+        expect(fixture.nativeElement.querySelector('.top-actions')).not.toBeNull();
+      });
+
+      it('con el evento cargado, un aviso de Realtime solo recarga los datos y no vuelve a pedir el contexto', async () => {
+        component.ionViewWillEnter();
+        await settle();
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+
+        const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+        realtimeCallback();
+        await settle();
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+      });
+
+      it('con el evento cargado, handleRefresh solo recarga los datos y completa el refresher', async () => {
+        component.ionViewWillEnter();
+        await settle();
+
+        const complete = vi.fn().mockResolvedValue(undefined);
+        await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+
+        expect(mockEventContext.load).toHaveBeenCalledTimes(1);
+        expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+        expect(complete).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

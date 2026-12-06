@@ -28,7 +28,6 @@ import {
   IonToolbar,
   ModalController,
   SearchbarCustomEvent,
-  ToastController,
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
@@ -39,6 +38,7 @@ import {
   ArrivalInvitationView,
   ArrivalSessionService,
   InvitationKind,
+  NoticeService,
   QrScannerService,
   RealtimeService,
   ThemeService,
@@ -91,7 +91,7 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
   private readonly realtime = inject(RealtimeService);
   private readonly qrScanner = inject(QrScannerService);
   private readonly cameraPermission = inject(CameraPermissionService);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
   private readonly modalCtrl = inject(ModalController);
   private readonly destroyRef = inject(DestroyRef);
 
@@ -191,6 +191,27 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
             ['guests', 'invitations'],
             () => void this.session.refresh(),
             this.destroyRef,
+            {
+              isRelevantDelete: (table, id) => {
+                if (
+                  this.session.snapshot() === null ||
+                  this.session.loading() ||
+                  this.session.refreshing()
+                ) {
+                  return true;
+                }
+                const invitations = this.session.invitations();
+                if (table === 'invitations') {
+                  return invitations.some((inv) => inv.id === id);
+                }
+                if (table === 'guests') {
+                  return invitations.some((inv) =>
+                    inv.guests.some((guest) => guest.id === id),
+                  );
+                }
+                return true;
+              },
+            },
           );
         }
       } else {
@@ -307,17 +328,17 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
     const code = extractInvitationCode(outcome.text);
     if (!code) {
       await this.vibrateWarning();
-      await this.showToast('Este QR no es de una invitación de Convite.', 'danger', 3000);
+      await this.notice.show('Este QR no es de una invitación de Convite.', 'danger');
       return;
     }
 
     const invitation = this.session.findByCode(code);
     if (!invitation) {
       await this.vibrateWarning();
-      await this.showToast(
+      await this.notice.show(
         'No encontramos esta invitación en la lista descargada. Si es nueva, actualiza la lista con conexión o búscala por nombre.',
         'danger',
-        5000,
+        { duration: 5000 },
       );
       return;
     }
@@ -333,7 +354,7 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
   async onPermissionOpenSettings(): Promise<void> {
     const opened = await this.cameraPermission.openAppSettings();
     if (!opened) {
-      await this.showToast(
+      await this.notice.show(
         'No pudimos abrir los ajustes. Ábrelos desde el celular.',
         'danger',
       );
@@ -358,10 +379,10 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
 
   private async handleCameraUnavailable(): Promise<void> {
     await this.vibrateWarning();
-    await this.showToast(
+    await this.notice.show(
       'No pudimos usar la cámara. Busca la invitación por nombre o código.',
       'danger',
-      4000,
+      { duration: 4000 },
     );
     await this.searchbar()?.setFocus();
   }
@@ -372,15 +393,5 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
     } catch {
       // Ignorar en plataformas sin soporte háptico
     }
-  }
-
-  private async showToast(message: string, color: 'danger' | 'success', duration = 3000): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration,
-      color,
-      position: 'bottom',
-    });
-    await toast.present();
   }
 }

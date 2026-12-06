@@ -263,13 +263,13 @@ describe('ArrivalGroupComponent', () => {
 
     await component.onUndo(sampleGuests[1]);
 
-    expect(mockToastCtrl.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Fallo de conexión',
-        color: 'danger',
-        positionAnchor: 'arrival-group-footer',
-      }),
-    );
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Fallo de conexión',
+      color: 'danger',
+      duration: 3000,
+      position: 'bottom',
+      positionAnchor: 'arrival-group-footer',
+    });
   });
 
   it('toggles accepted guest directly without confirmation alert', async () => {
@@ -359,12 +359,12 @@ describe('ArrivalGroupComponent', () => {
 
     expect(mockSession.register).toHaveBeenCalledWith('inv-1', ['guest-1']);
     expect(Haptics.notification).toHaveBeenCalledWith({ type: NotificationType.Success });
-    expect(mockToastCtrl.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Llegada registrada: Familia Ejemplo, 1 persona',
-        color: 'success',
-      }),
-    );
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Llegada registrada: Familia Ejemplo, 1 persona',
+      color: 'success',
+      duration: 3000,
+      position: 'bottom',
+    });
     expect(mockToastCtrl.create.mock.calls[0][0].positionAnchor).toBeUndefined();
     expect(mockModalCtrl.dismiss).toHaveBeenCalledWith(null, 'registered');
   });
@@ -415,13 +415,13 @@ describe('ArrivalGroupComponent', () => {
 
     await component.onRegister();
 
-    expect(mockToastCtrl.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Error al registrar',
-        color: 'danger',
-        positionAnchor: 'arrival-group-footer',
-      }),
-    );
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Error al registrar',
+      color: 'danger',
+      duration: 3000,
+      position: 'bottom',
+      positionAnchor: 'arrival-group-footer',
+    });
     expect(mockModalCtrl.dismiss).not.toHaveBeenCalled();
     expect(component.saving()).toBe(false);
   });

@@ -344,4 +344,136 @@ describe('CategoriesPage', () => {
     });
     expect(mockBudgetRepo.listCategories).not.toHaveBeenCalled();
   });
+
+  it('primera entrada muestra indicador de carga y, si falla, muestra el error a pantalla completa y permite reintentar', async () => {
+    let rejectFirst!: (err: unknown) => void;
+    mockBudgetRepo.listCategories.mockReturnValueOnce(
+      new Promise<ExpenseCategoryRow[]>((_resolve, reject) => {
+        rejectFirst = reject;
+      }),
+    );
+
+    const enterPromise = component.ionViewWillEnter();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(true);
+    expect(fixture.debugElement.query(By.css('.loading-state'))).not.toBeNull();
+
+    rejectFirst(new Error('Falla inicial de categorías'));
+    await enterPromise;
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(component.error()).toBe('No pudimos cargar las categorías.');
+    const emptyState = fixture.debugElement.query(By.css('app-empty-state'));
+    expect(emptyState).not.toBeNull();
+    expect(emptyState.nativeElement.textContent).toContain('No pudimos cargar las categorías.');
+
+    component.retryLoad();
+    await vi.waitFor(() => expect(component.categories()).toEqual(sampleCategories));
+    fixture.detectChanges();
+
+    expect(component.error()).toBeNull();
+    expect(component.categories()[1].name).toBe('Decoración');
+    expect(component.categories()[2].name).toBe('Comida y bebidas');
+  });
+
+  it('al volver a entrar con datos no muestra indicador y, si falla, conserva la lista, deja error en null y muestra aviso', async () => {
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    let rejectReload!: (err: unknown) => void;
+    mockBudgetRepo.listCategories.mockReturnValueOnce(
+      new Promise<ExpenseCategoryRow[]>((_resolve, reject) => {
+        rejectReload = reject;
+      }),
+    );
+
+    const reloadPromise = component.ionViewWillEnter();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(fixture.debugElement.query(By.css('.loading-state'))).toBeNull();
+    expect(fixture.debugElement.queryAll(By.css('.category-card')).length).toBe(3);
+
+    rejectReload(new Error('Falla al recargar categorías'));
+    await reloadPromise;
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(component.error()).toBeNull();
+    expect(component.categories()).toEqual(sampleCategories);
+    expect(component.categories()[1].name).toBe('Decoración');
+    expect(component.categories()[2].name).toBe('Comida y bebidas');
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'No pudimos cargar las categorías.',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
+
+  it('si dos recargas responden en orden inverso conserva las categorías de la más nueva', async () => {
+    await component.ionViewWillEnter();
+
+    let resolveFirst!: (value: ExpenseCategoryRow[]) => void;
+    let resolveSecond!: (value: ExpenseCategoryRow[]) => void;
+    mockBudgetRepo.listCategories
+      .mockReturnValueOnce(
+        new Promise<ExpenseCategoryRow[]>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<ExpenseCategoryRow[]>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+    const newerCategories: ExpenseCategoryRow[] = [
+      { ...sampleCategories[0], id: 'cat-a', name: 'Alquiler' },
+      { ...sampleCategories[1], id: 'cat-b', name: 'Flores' },
+      { ...sampleCategories[2], id: 'cat-c', name: 'Sonido' },
+    ];
+
+    const firstReload = component.ionViewWillEnter();
+    await Promise.resolve();
+    const secondReload = component.handleRefresh(new CustomEvent('ionRefresh'));
+
+    resolveSecond(newerCategories);
+    await secondReload;
+
+    resolveFirst([sampleCategories[0]]);
+    await firstReload;
+
+    expect(component.categories()).toEqual(newerCategories);
+    expect(component.categories()[1].name).toBe('Flores');
+    expect(component.categories()[2].name).toBe('Sonido');
+  });
+
+  it('si EventContextService.load falla al volver a entrar conserva las categorías y avisa', async () => {
+    await component.ionViewWillEnter();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('No pudimos cargar la información.');
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBeNull();
+    expect(component.categories()).toEqual(sampleCategories);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'No pudimos cargar la información.',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
 });

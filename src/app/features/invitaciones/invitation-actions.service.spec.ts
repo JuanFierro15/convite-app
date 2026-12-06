@@ -358,16 +358,15 @@ describe('InvitationActionsService', () => {
 
   describe('showToast y showError', () => {
     it('creates toast with positionAnchor when positionAnchor is provided to showToast', async () => {
-      await service.showToast('Mensaje de prueba', 'primary', 'invitation-send-footer');
+      await service.showToast('Mensaje de prueba', 'warning', 'invitation-send-footer');
 
-      expect(mockToastController.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: 'Mensaje de prueba',
-          color: 'primary',
-          position: 'bottom',
-          positionAnchor: 'invitation-send-footer',
-        }),
-      );
+      expect(mockToastController.create).toHaveBeenCalledWith({
+        message: 'Mensaje de prueba',
+        duration: 3000,
+        color: 'warning',
+        position: 'bottom',
+        positionAnchor: 'invitation-send-footer',
+      });
     });
 
     it('creates toast without positionAnchor when positionAnchor is omitted', async () => {
@@ -411,14 +410,13 @@ describe('InvitationActionsService', () => {
     it('passes positionAnchor from showError to showToast', async () => {
       await service.showError(new UserError('Error con ancla'), 'invitation-send-footer');
 
-      expect(mockToastController.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: 'Error con ancla',
-          color: 'danger',
-          position: 'bottom',
-          positionAnchor: 'invitation-send-footer',
-        }),
-      );
+      expect(mockToastController.create).toHaveBeenCalledWith({
+        message: 'Error con ancla',
+        duration: 3000,
+        color: 'danger',
+        position: 'bottom',
+        positionAnchor: 'invitation-send-footer',
+      });
     });
   });
 

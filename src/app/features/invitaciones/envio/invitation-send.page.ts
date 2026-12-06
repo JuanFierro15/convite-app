@@ -31,9 +31,14 @@ import { alertCircleOutline, checkmarkCircle, logoWhatsapp } from 'ionicons/icon
 import {
   EventContextService,
   EventRow,
+  InvitationBatchRow,
   InvitationWithGuests,
   InvitationsRepository,
+  NoticeService,
   RealtimeService,
+  RealtimeTable,
+  ScreenLoad,
+  ScreenLoadOutcome,
   formatPhone,
   isConfirmedInvitation,
   isReminderRecipient,
@@ -105,14 +110,18 @@ export class InvitationSendPage implements ViewWillEnter {
   private readonly invitationsRepository = inject(InvitationsRepository);
   private readonly realtime = inject(RealtimeService);
   private readonly invitationActions = inject(InvitationActionsService);
+  private readonly notice = inject(NoticeService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly id = input.required<string>();
   readonly mode = input<InvitationSendMode>('invitation');
 
+  private readonly screenLoad = new ScreenLoad();
+  private readonly lastGoodEvent = signal<EventRow | null>(null);
+  private readonly lastGoodBatches = signal<InvitationBatchRow[]>([]);
   readonly invitations = signal<InvitationWithGuests[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly skippedIds = signal<ReadonlySet<string>>(new Set<string>());
   readonly lastOpened = signal<{ id: string; groupName: string } | null>(null);
   readonly markFailed = signal<{ id: string; groupName: string } | null>(null);
@@ -121,7 +130,28 @@ export class InvitationSendPage implements ViewWillEnter {
   readonly undoing = signal<boolean>(false);
   readonly showPreview = signal<boolean>(false);
 
-  readonly batches = this.eventContext.batches;
+  readonly activeEvent = computed<EventRow | null>(() => {
+    const eventId = this.id();
+    const fromContext = this.eventContext.event();
+    if (fromContext && fromContext.id === eventId) {
+      return fromContext;
+    }
+    const cached = this.lastGoodEvent();
+    return cached && cached.id === eventId ? cached : null;
+  });
+
+  readonly batches = computed<InvitationBatchRow[]>(() => {
+    const eventId = this.id();
+    const fromContext = this.eventContext.event();
+    if (fromContext && fromContext.id === eventId && !this.eventContext.error()) {
+      return this.eventContext.batches();
+    }
+    const cached = this.lastGoodEvent();
+    if (cached && cached.id === eventId) {
+      return this.lastGoodBatches();
+    }
+    return this.eventContext.batches();
+  });
   readonly hasBatches = computed<boolean>(() => this.batches().length > 0);
   readonly selectedBatch = signal<string>(
     latestBatchId(this.eventContext.batches()) ?? 'all',
@@ -131,7 +161,7 @@ export class InvitationSendPage implements ViewWillEnter {
 
   private stopRealtime: (() => void) | null = null;
   private watchedEventId: string | null = null;
-  private hasLoadedOnce = false;
+  private hasCompletedGoodLoad = false;
   private batchFilterInitialized = false;
 
   readonly filteredInvitations = computed<InvitationWithGuests[]>(() => {
@@ -276,7 +306,7 @@ export class InvitationSendPage implements ViewWillEnter {
 
   readonly previewText = computed<string>(() => {
     const currentInv = this.current();
-    const currentEvent = this.eventContext.event();
+    const currentEvent = this.activeEvent();
     if (currentInv && currentEvent) {
       return this.strategy().previewMessage(currentInv, currentEvent);
     }
@@ -289,6 +319,10 @@ export class InvitationSendPage implements ViewWillEnter {
 
   constructor() {
     addIcons({ logoWhatsapp, checkmarkCircle, alertCircleOutline });
+
+    effect(() => {
+      this.syncCachedEventContext();
+    });
 
     effect(() => {
       const currentBatches = this.batches();
@@ -324,17 +358,20 @@ export class InvitationSendPage implements ViewWillEnter {
   }
 
   async retryLoad(): Promise<void> {
-    this.loading.set(true);
-    this.error.set(null);
-    await Promise.all([
-      this.eventContext.load(this.id(), { force: true }),
-      this.loadInvitations(),
-    ]);
-    if (this.eventContext.error() && !this.error()) {
-      this.error.set(this.eventContext.error());
-    } else {
-      this.applyInitialBatchSelection();
+    const eventId = this.id();
+    if (!eventId) {
+      this.loading.set(false);
+      return;
     }
+
+    if (!this.hasCompletedGoodLoad) {
+      this.loading.set(true);
+      this.error.set(null);
+    }
+    this.syncCachedEventContext();
+
+    const outcome = await this.loadAll(eventId);
+    await this.finalizeEventContext(outcome);
   }
 
   async sendCurrent(): Promise<void> {
@@ -349,10 +386,11 @@ export class InvitationSendPage implements ViewWillEnter {
     const active = this.strategy();
     this.sending.set(true);
     try {
-      let event = this.eventContext.event();
+      let event = this.activeEvent();
       if (!event) {
         await this.eventContext.load(this.id(), { force: true });
-        event = this.eventContext.event();
+        this.syncCachedEventContext();
+        event = this.activeEvent();
       }
       if (!event) {
         await this.invitationActions.showError(
@@ -470,16 +508,20 @@ export class InvitationSendPage implements ViewWillEnter {
     this.batchFilterInitialized = false;
 
     if (this.watchedEventId !== null && this.watchedEventId !== eventId) {
-      this.hasLoadedOnce = false;
+      this.screenLoad.reset();
+      this.hasCompletedGoodLoad = false;
+      this.lastGoodEvent.set(null);
+      this.lastGoodBatches.set([]);
       this.invitations.set([]);
-      this.error.set(null);
       this.skippedIds.set(new Set());
       this.selectedBatch.set('all');
       this.lastOpened.set(null);
       this.markFailed.set(null);
+    } else {
+      this.syncCachedEventContext();
     }
 
-    if (!this.hasLoadedOnce) {
+    if (!this.hasCompletedGoodLoad) {
       this.loading.set(true);
       this.error.set(null);
     }
@@ -487,15 +529,45 @@ export class InvitationSendPage implements ViewWillEnter {
     this.ensureRealtime(eventId);
 
     // force: las tandas no llegan por Realtime y el mensaje usa la fecha de cada tanda.
-    await Promise.all([
-      this.eventContext.load(eventId, { force: true }),
-      this.loadInvitations(),
-    ]);
+    const outcome = await this.loadAll(eventId);
 
-    if (this.eventContext.error() && !this.error()) {
-      this.error.set(this.eventContext.error());
-    } else {
+    await this.finalizeEventContext(outcome);
+  }
+
+  private async finalizeEventContext(outcome: ScreenLoadOutcome): Promise<void> {
+    if (outcome === 'stale') {
+      return;
+    }
+
+    const contextError = this.eventContext.error();
+    if (contextError) {
+      if (!this.hasCompletedGoodLoad) {
+        if (!this.error()) {
+          this.error.set(contextError);
+        }
+      } else if (outcome === 'applied') {
+        await this.notice.show(contextError, 'danger', {
+          positionAnchor: 'invitation-send-footer',
+        });
+      }
+      return;
+    }
+
+    if (this.screenLoad.hasLoadedOnce) {
+      this.syncCachedEventContext();
+      this.hasCompletedGoodLoad = true;
+    }
+    if (outcome === 'applied') {
       this.applyInitialBatchSelection();
+    }
+  }
+
+  private syncCachedEventContext(): void {
+    const eventId = this.id();
+    const event = this.eventContext.event();
+    if (event && event.id === eventId && !this.eventContext.error()) {
+      this.lastGoodEvent.set(event);
+      this.lastGoodBatches.set(this.eventContext.batches());
     }
   }
 
@@ -510,41 +582,43 @@ export class InvitationSendPage implements ViewWillEnter {
     }
   }
 
-  private async loadInvitations(): Promise<void> {
-    const eventId = this.id();
-    if (!eventId) {
-      this.loading.set(false);
-      return;
-    }
-
-    try {
-      const items = await this.invitationsRepository.list(eventId);
-      this.invitations.set(items);
-      this.error.set(null);
-      this.hasLoadedOnce = true;
-    } catch (err) {
-      const message = userMessage(err, 'No pudimos cargar las invitaciones. Inténtalo de nuevo.');
-      this.error.set(message);
-    } finally {
-      this.loading.set(false);
-    }
-  }
-
   private async reloadFromRealtime(): Promise<void> {
     const eventId = this.id();
     if (!eventId) {
       return;
     }
 
-    try {
+    const outcome = await this.loadAll(eventId);
+    await this.finalizeEventContext(outcome);
+  }
+
+  // Lista y contexto van en la misma carga: así la pantalla no se da por cargada
+  // ni deja de mostrar el spinner mientras el contexto siga pendiente.
+  private loadAll(eventId: string): Promise<ScreenLoadOutcome> {
+    return this.runScreenLoad(async () => {
       const [items] = await Promise.all([
         this.invitationsRepository.list(eventId),
         this.eventContext.load(eventId, { force: true }),
       ]);
-      this.invitations.set(items);
-    } catch {
-      // Ignoramos error en segundo plano
-    }
+      const contextError = this.eventContext.error();
+      if (!this.hasCompletedGoodLoad && contextError) {
+        throw new UserError(contextError);
+      }
+      return items;
+    });
+  }
+
+  private runScreenLoad(fetch: () => Promise<InvitationWithGuests[]>): Promise<ScreenLoadOutcome> {
+    return this.screenLoad.run({
+      fetch,
+      apply: (items) => {
+        this.invitations.set(items);
+      },
+      errorMessage: (err) =>
+        userMessage(err, 'No pudimos cargar las invitaciones. Inténtalo de nuevo.'),
+      onReloadError: (message) =>
+        this.notice.show(message, 'danger', { positionAnchor: 'invitation-send-footer' }),
+    });
   }
 
   private ensureRealtime(eventId: string): void {
@@ -560,6 +634,23 @@ export class InvitationSendPage implements ViewWillEnter {
         void this.reloadFromRealtime();
       },
       this.destroyRef,
+      {
+        isRelevantDelete: (table, id) => this.isRelevantDelete(table, id),
+      },
     );
+  }
+
+  private isRelevantDelete(table: RealtimeTable, id: string): boolean {
+    if (!this.screenLoad.hasLoadedOnce || this.screenLoad.busy) {
+      return true;
+    }
+    const items = this.invitations();
+    if (table === 'invitations') {
+      return items.some((inv) => inv.id === id);
+    }
+    if (table === 'guests') {
+      return items.some((inv) => inv.guests.some((guest) => guest.id === id));
+    }
+    return true;
   }
 }
