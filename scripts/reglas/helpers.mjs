@@ -115,32 +115,136 @@ export function createEmptyContext() {
   };
 }
 
+const TEST_NAME_PREFIX = 'PRUEBA-';
+const TEST_EMAIL_SUFFIX = '@convite.test';
+const CLEANUP_PAGE_SIZE = 1000;
+const CLEANUP_ID_CHUNK = 50;
+
+function chunkIds(ids, size = CLEANUP_ID_CHUNK) {
+  const chunks = [];
+  for (let start = 0; start < ids.length; start += size) {
+    chunks.push(ids.slice(start, start + size));
+  }
+  return chunks;
+}
+
+// Decide qué borrar sin tocar la red: solo lo que creó una corrida de pruebas,
+// es decir, nombre PRUEBA- y ninguna persona real asociada.
+export function selectCleanupTargets({
+  users = [],
+  teams = [],
+  events = [],
+  teamMembers = [],
+  eventMembers = [],
+  teamEvents = [],
+}) {
+  const testUserIds = new Set();
+  for (const user of users) {
+    if (user.email?.toLowerCase().endsWith(TEST_EMAIL_SUFFIX)) {
+      testUserIds.add(user.id);
+    }
+  }
+
+  const membersByTeam = new Map();
+  for (const member of teamMembers) {
+    const list = membersByTeam.get(member.team_id) ?? [];
+    list.push(member.user_id);
+    membersByTeam.set(member.team_id, list);
+  }
+  const membersByEvent = new Map();
+  for (const member of eventMembers) {
+    const list = membersByEvent.get(member.event_id) ?? [];
+    list.push(member.user_id);
+    membersByEvent.set(member.event_id, list);
+  }
+
+  const teamHasOnlyTestUsers = (teamId) =>
+    (membersByTeam.get(teamId) ?? []).every((id) => testUserIds.has(id));
+
+  const eventIds = events
+    .filter(
+      (event) =>
+        event.name?.startsWith(TEST_NAME_PREFIX) &&
+        (event.created_by == null || testUserIds.has(event.created_by)) &&
+        (membersByEvent.get(event.id) ?? []).every((id) =>
+          testUserIds.has(id)
+        ) &&
+        (event.team_id == null || teamHasOnlyTestUsers(event.team_id))
+    )
+    .map((event) => event.id);
+
+  // Un equipo con un evento que se queda (de otro nombre o con personas reales) no se
+  // borra: el evento perdería su equipo y los perfiles del equipo.
+  const eventIdsToDelete = new Set(eventIds);
+  const teamsWithKeptEvents = new Set(
+    teamEvents
+      .filter((event) => !eventIdsToDelete.has(event.id))
+      .map((event) => event.team_id)
+  );
+
+  const teamIds = teams
+    .filter(
+      (team) =>
+        team.name?.startsWith(TEST_NAME_PREFIX) &&
+        teamHasOnlyTestUsers(team.id) &&
+        !teamsWithKeptEvents.has(team.id)
+    )
+    .map((team) => team.id);
+
+  return { eventIds, teamIds, userIds: [...testUserIds] };
+}
+
+async function selectAllRows(buildQuery, failureMessage) {
+  const rows = [];
+  for (let from = 0; ; from += CLEANUP_PAGE_SIZE) {
+    const { data, error } = await buildQuery().range(
+      from,
+      from + CLEANUP_PAGE_SIZE - 1
+    );
+    if (error) {
+      throw new Error(`${failureMessage}: ${error.message}`);
+    }
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < CLEANUP_PAGE_SIZE) {
+      return rows;
+    }
+  }
+}
+
+// tieBreaker completa el orden: si la columna se repite, sin él una página podría
+// repetir o saltarse filas.
+async function selectRowsByIds(
+  adminClient,
+  table,
+  columns,
+  column,
+  ids,
+  failureMessage,
+  tieBreaker
+) {
+  const rows = [];
+  for (const chunk of chunkIds(ids)) {
+    rows.push(
+      ...(await selectAllRows(
+        () =>
+          adminClient
+            .from(table)
+            .select(columns)
+            .in(column, chunk)
+            .order(column)
+            .order(tieBreaker),
+        failureMessage
+      ))
+    );
+  }
+  return rows;
+}
+
 export async function cleanupPreviousRuns(adminClient) {
-  const { error: eventsError } = await adminClient
-    .from('events')
-    .delete()
-    .like('name', 'PRUEBA-%');
-
-  if (eventsError) {
-    throw new Error(
-      `No se pudieron limpiar eventos de corridas previas: ${eventsError.message}`
-    );
-  }
-
-  const { error: teamsError } = await adminClient
-    .from('teams')
-    .delete()
-    .like('name', 'PRUEBA-%');
-
-  if (teamsError) {
-    throw new Error(
-      `No se pudieron limpiar equipos de corridas previas: ${teamsError.message}`
-    );
-  }
-
   const perPage = 100;
   let page = 1;
-  const staleUserIds = [];
+  const users = [];
 
   while (true) {
     const { data, error } = await adminClient.auth.admin.listUsers({
@@ -153,20 +257,100 @@ export async function cleanupPreviousRuns(adminClient) {
       );
     }
 
-    const users = data?.users ?? [];
-    for (const user of users) {
-      if (user.email?.toLowerCase().endsWith('@convite.test')) {
-        staleUserIds.push(user.id);
-      }
-    }
+    const pageUsers = data?.users ?? [];
+    users.push(...pageUsers.map((user) => ({ id: user.id, email: user.email })));
 
-    if (users.length < perPage) {
+    if (pageUsers.length < perPage) {
       break;
     }
     page += 1;
   }
 
-  for (const userId of staleUserIds) {
+  const teams = await selectAllRows(
+    () =>
+      adminClient
+        .from('teams')
+        .select('id, name')
+        .like('name', `${TEST_NAME_PREFIX}%`)
+        .order('id'),
+    'No se pudieron listar los equipos de corridas previas'
+  );
+  const events = await selectAllRows(
+    () =>
+      adminClient
+        .from('events')
+        .select('id, name, created_by, team_id')
+        .like('name', `${TEST_NAME_PREFIX}%`)
+        .order('id'),
+    'No se pudieron listar los eventos de corridas previas'
+  );
+
+  const teamIdsToRead = [
+    ...new Set([
+      ...teams.map((team) => team.id),
+      ...events.map((event) => event.team_id).filter((id) => id != null),
+    ]),
+  ];
+  const teamMembers = await selectRowsByIds(
+    adminClient,
+    'team_members',
+    'team_id, user_id',
+    'team_id',
+    teamIdsToRead,
+    'No se pudieron listar los miembros de equipos de corridas previas',
+    'user_id'
+  );
+  const eventMembers = await selectRowsByIds(
+    adminClient,
+    'event_members',
+    'event_id, user_id',
+    'event_id',
+    events.map((event) => event.id),
+    'No se pudieron listar los miembros de eventos de corridas previas',
+    'user_id'
+  );
+  // Todos los eventos de los equipos PRUEBA-, aunque no se llamen PRUEBA-.
+  const teamEvents = await selectRowsByIds(
+    adminClient,
+    'events',
+    'id, team_id',
+    'team_id',
+    teams.map((team) => team.id),
+    'No se pudieron listar los eventos de los equipos de corridas previas',
+    'id'
+  );
+
+  const { eventIds, teamIds, userIds } = selectCleanupTargets({
+    users,
+    teams,
+    events,
+    teamMembers,
+    eventMembers,
+    teamEvents,
+  });
+
+  for (const chunk of chunkIds(eventIds)) {
+    for (const eventId of chunk) {
+      await removeTestPhotoFiles(adminClient, eventId);
+    }
+    const { error } = await adminClient.from('events').delete().in('id', chunk);
+    if (error) {
+      throw new Error(
+        `No se pudieron limpiar eventos de corridas previas: ${error.message}`
+      );
+    }
+  }
+
+  for (const chunk of chunkIds(teamIds)) {
+    const { error } = await adminClient.from('teams').delete().in('id', chunk);
+    if (error) {
+      throw new Error(
+        `No se pudieron limpiar equipos de corridas previas: ${error.message}`
+      );
+    }
+  }
+
+  for (const userId of userIds) {
     const { error } = await adminClient.auth.admin.deleteUser(userId);
     if (error) {
       throw new Error(
@@ -176,7 +360,13 @@ export async function cleanupPreviousRuns(adminClient) {
   }
 }
 
-export async function createTestUser(adminClient, ctx, rolePrefix) {
+export async function createTestUser(
+  adminClient,
+  ctx,
+  rolePrefix,
+  options = {}
+) {
+  const userMetadata = options.userMetadata ?? null;
   const email = `${rolePrefix}-${ctx.run}@convite.test`;
   const password = crypto.randomUUID();
 
@@ -184,6 +374,7 @@ export async function createTestUser(adminClient, ctx, rolePrefix) {
     email,
     password,
     email_confirm: true,
+    ...(userMetadata ? { user_metadata: userMetadata } : {}),
   });
 
   if (error || !data?.user) {
@@ -193,7 +384,7 @@ export async function createTestUser(adminClient, ctx, rolePrefix) {
   }
 
   ctx.createdUserIds.push(data.user.id);
-  return { id: data.user.id, email, password };
+  return { id: data.user.id, email, password, userMetadata };
 }
 
 export async function setupTestContext(ctx) {

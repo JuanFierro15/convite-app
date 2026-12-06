@@ -7351,12 +7351,41 @@ test(
       assert.equal(firstItem.rsvp, newRsvp, 'rsvp no coincide');
       assert.equal(firstItem.previous_rsvp, previousRsvp, 'previous_rsvp no coincide');
 
-      const expectedActorName = ctx.ownerXUser.raw_user_meta_data?.display_name?.trim() || null;
-      assert.equal(
-        firstItem.actor_name,
-        expectedActorName,
-        'actor_name debe ser display_name del usuario o null si no tiene'
-      );
+      const originalDisplayName = ctx.ownerXUser.userMetadata?.display_name ?? null;
+      const actorNameCases = [
+        { displayName: 'Propietaria X de prueba', expected: 'Propietaria X de prueba' },
+        { displayName: '  Propietaria X de prueba  ', expected: 'Propietaria X de prueba' },
+        { displayName: '', expected: null },
+        { displayName: '   ', expected: null },
+      ];
+      try {
+        for (const { displayName, expected } of actorNameCases) {
+          const { error: metaErr } = await ctx.adminClient.auth.admin.updateUserById(
+            ctx.ownerXUser.id,
+            { user_metadata: { display_name: displayName } }
+          );
+          assert.equal(metaErr, null, `Error al fijar display_name ${JSON.stringify(displayName)}`);
+
+          const { data: namedData, error: namedErr } = await ctx.ownerXClient.rpc('list_rsvp_log', {
+            p_event_id: ctx.eventX.id,
+            p_limit: 1,
+          });
+          assert.equal(namedErr, null, 'Error al llamar list_rsvp_log con ownerXClient');
+          assert.equal(namedData?.items?.[0]?.id, latestLog.id, 'La fila devuelta primero debe seguir siendo la misma');
+          assert.equal(
+            namedData.items[0].actor_name,
+            expected,
+            `actor_name con display_name ${JSON.stringify(displayName)}`
+          );
+        }
+      } finally {
+        // null en user_metadata borra la clave, así que el usuario queda como estaba.
+        const { error: restoreErr } = await ctx.adminClient.auth.admin.updateUserById(
+          ctx.ownerXUser.id,
+          { user_metadata: { display_name: originalDisplayName } }
+        );
+        assert.equal(restoreErr, null, 'No se pudo restaurar display_name del usuario');
+      }
 
       const { data: helperListData, error: helperListErr } = await ctx.helperXClient.rpc('list_rsvp_log', {
         p_event_id: ctx.eventX.id,
