@@ -819,6 +819,24 @@ describe('BudgetPage', () => {
     );
   });
 
+  it('con una carga buena, si vuelve a entrar sin acceso (role en null sin error) va al panel y no se suscribe', async () => {
+    await component.ionViewWillEnter();
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+    component.ionViewWillLeave();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+    await component.ionViewWillEnter();
+
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+  });
+
   it('una ayudante sin carga buena no se suscribe a realtime', async () => {
     mockEventContext.role.set('helper');
     mockEventContext.isOwner.set(false);

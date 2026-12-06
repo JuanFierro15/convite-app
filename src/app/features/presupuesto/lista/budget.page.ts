@@ -197,11 +197,15 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async ionViewWillEnter(): Promise<void> {
+    const eventId = this.id();
     await this.initialize(false);
     // Una carga buena ya confirmó el rol de propietario (solo ellos cargan datos aquí),
-    // así que un rol en null por una recarga fallida no corta la suscripción.
+    // así que un rol en null por una recarga fallida no corta la suscripción. Sin error,
+    // el rol en null es acceso perdido: initialize ya mandó al panel.
     const role = this.eventContext.role();
-    if (role !== 'owner' && !(role === null && this.screenLoad.hasLoadedOnce)) {
+    const keptAfterFailedReload =
+      role === null && this.eventContext.error() !== null && this.screenLoad.hasLoadedOnce;
+    if (this.id() !== eventId || (role !== 'owner' && !keptAfterFailedReload)) {
       return;
     }
 
