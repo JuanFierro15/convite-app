@@ -17,7 +17,7 @@ interface PostgresChangesBinding {
     table: string;
     filter?: string;
   };
-  callback: () => void;
+  callback: (payload?: unknown) => void;
 }
 
 class FakeRealtimeChannel {
@@ -26,7 +26,11 @@ class FakeRealtimeChannel {
 
   constructor(readonly name: string) {}
 
-  on(type: string, options: PostgresChangesBinding['options'], callback: () => void): this {
+  on(
+    type: string,
+    options: PostgresChangesBinding['options'],
+    callback: (payload?: unknown) => void,
+  ): this {
     this.bindings.push({ type, options, callback });
     return this;
   }
@@ -38,10 +42,10 @@ class FakeRealtimeChannel {
     return this;
   }
 
-  emit(table: string, event: 'INSERT' | 'UPDATE' | 'DELETE'): void {
+  emit(table: string, event: 'INSERT' | 'UPDATE' | 'DELETE', payload?: unknown): void {
     for (const binding of this.bindings) {
       if (binding.options.table === table && binding.options.event === event) {
-        binding.callback();
+        binding.callback(payload);
       }
     }
   }
@@ -322,5 +326,138 @@ describe('RealtimeService', () => {
       cb();
     }
     expect(mockSupabase.client.removeChannel).toHaveBeenCalledWith(fakeChannel);
+  });
+
+  describe('DELETE notices', () => {
+    it('does not reload when isRelevantDelete returns false, and receives the exact table and id', () => {
+      const isRelevantDelete = vi.fn().mockReturnValue(false);
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, { isRelevantDelete });
+
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'x' } });
+      vi.advanceTimersByTime(1000);
+
+      expect(isRelevantDelete).toHaveBeenCalledTimes(1);
+      expect(isRelevantDelete).toHaveBeenCalledWith('guests', 'x');
+      expect(onChangeSpy).not.toHaveBeenCalled();
+    });
+
+    it('reloads once after 300 ms when isRelevantDelete returns true', () => {
+      const isRelevantDelete = vi.fn().mockReturnValue(true);
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, { isRelevantDelete });
+
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'x' } });
+      vi.advanceTimersByTime(299);
+      expect(onChangeSpy).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(1);
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+      expect(isRelevantDelete).toHaveBeenCalledWith('guests', 'x');
+    });
+
+    it('reloads when isRelevantDelete throws', () => {
+      const isRelevantDelete = vi.fn().mockImplementation(() => {
+        throw new Error('filtro roto');
+      });
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, { isRelevantDelete });
+
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'x' } });
+      vi.advanceTimersByTime(300);
+
+      expect(isRelevantDelete).toHaveBeenCalledWith('guests', 'x');
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads on a DELETE with a missing old, an empty old, a missing id or an empty id even with a filter', () => {
+      const isRelevantDelete = vi.fn().mockReturnValue(false);
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, { isRelevantDelete });
+
+      const payloads: unknown[] = [undefined, null, {}, { old: undefined }, { old: {} }, { old: { id: '' } }, { old: { id: 7 } }];
+      payloads.forEach((payload, index) => {
+        fakeChannel.emit('guests', 'DELETE', payload);
+        vi.advanceTimersByTime(300);
+        expect(onChangeSpy).toHaveBeenCalledTimes(index + 1);
+      });
+      expect(isRelevantDelete).not.toHaveBeenCalled();
+    });
+
+    it('reloads on every DELETE when there is no isRelevantDelete', () => {
+      service.watch('evt-123', ['guests', 'tasks'], listener.onChange);
+
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'a' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+
+      fakeChannel.emit('tasks', 'DELETE', { old: { id: 'b' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('ignores an events DELETE of another event and reloads for the watched event, with and without filter', () => {
+      const isRelevantDelete = vi.fn().mockReturnValue(true);
+      service.watch('evt-123', ['events'], listener.onChange, undefined, { isRelevantDelete });
+
+      fakeChannel.emit('events', 'DELETE', { old: { id: 'evt-999' } });
+      vi.advanceTimersByTime(1000);
+      expect(onChangeSpy).not.toHaveBeenCalled();
+
+      fakeChannel.emit('events', 'DELETE', { old: { id: 'evt-123' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+      expect(isRelevantDelete).not.toHaveBeenCalled();
+    });
+
+    it('applies the same events DELETE rule when no filter is given', () => {
+      service.watch('evt-123', ['events'], listener.onChange);
+
+      fakeChannel.emit('events', 'DELETE', { old: { id: 'evt-999' } });
+      vi.advanceTimersByTime(1000);
+      expect(onChangeSpy).not.toHaveBeenCalled();
+
+      fakeChannel.emit('events', 'DELETE', { old: { id: 'evt-123' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('debounces a relevant DELETE together with other notices', () => {
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, {
+        isRelevantDelete: () => true,
+      });
+
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'a' } });
+      fakeChannel.emit('guests', 'DELETE', { old: { id: 'b' } });
+      fakeChannel.emit('guests', 'INSERT');
+      vi.advanceTimersByTime(300);
+
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps reloading on INSERT, UPDATE, reconnection and resume regardless of the filter', () => {
+      const isRelevantDelete = vi.fn().mockReturnValue(false);
+      service.watch('evt-123', ['guests'], listener.onChange, undefined, { isRelevantDelete });
+
+      fakeChannel.emit('guests', 'INSERT', { new: { id: 'x' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(1);
+
+      fakeChannel.emit('guests', 'UPDATE', { new: { id: 'x' } });
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(2);
+
+      fakeChannel.emitStatus('SUBSCRIBED');
+      fakeChannel.emitStatus('CHANNEL_ERROR');
+      fakeChannel.emitStatus('SUBSCRIBED');
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(3);
+
+      Object.defineProperty(document, 'visibilityState', {
+        value: 'visible',
+        configurable: true,
+        writable: true,
+      });
+      document.dispatchEvent(new Event('visibilitychange'));
+      vi.advanceTimersByTime(300);
+      expect(onChangeSpy).toHaveBeenCalledTimes(4);
+      expect(isRelevantDelete).not.toHaveBeenCalled();
+    });
   });
 });
