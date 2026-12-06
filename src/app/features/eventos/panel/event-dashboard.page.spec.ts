@@ -2,7 +2,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { RouterLink, provideRouter } from '@angular/router';
-import { ToastController } from '@ionic/angular';
 import {
   ArrivalSessionService,
   BudgetRepository,
@@ -11,6 +10,7 @@ import {
   EventRow,
   EventsRepository,
   InvitationBatchRow,
+  NoticeService,
   RealtimeService,
   RsvpLogEntry,
   RsvpLogRepository,
@@ -90,7 +90,22 @@ function makeMockPhoto(id: string, overrides: Partial<EventPhoto> = {}): EventPh
   };
 }
 
+function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (err: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('EventDashboardPage - Arrivals & Attendance', () => {
+  let mockNotice: { show: ReturnType<typeof vi.fn> };
   let fixture: ComponentFixture<EventDashboardPage>;
   let component: EventDashboardPage;
   let mockEventContext: {
@@ -130,6 +145,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   };
 
   beforeEach(async () => {
+    mockNotice = { show: vi.fn().mockResolvedValue(undefined) };
     mockEventContext = {
       event: signal(mockEvent),
       isOwner: signal(true),
@@ -179,6 +195,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
         { provide: RealtimeService, useValue: mockRealtime },
         { provide: PhotosRepository, useValue: mockPhotosRepo },
         { provide: PhotoCacheService, useValue: mockPhotoCache },
+        { provide: NoticeService, useValue: mockNotice },
       ],
     }).compileComponents();
 
@@ -461,8 +478,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   it('renders tasks card without summary and without error toast if list fails', async () => {
     mockEventContext.isOwner.set(true);
     mockTasksRepo.list.mockRejectedValue(new Error('Network error'));
-    const toastCtrl = TestBed.inject(ToastController);
-    const toastSpy = vi.spyOn(toastCtrl, 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -477,7 +492,139 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     );
     expect(tasksElement).toBeTruthy();
     expect(tasksElement?.nativeElement.querySelector('.access-card__summary')).toBeNull();
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
+  });
+
+  describe('cargas ordenadas', () => {
+    const newerAttendance: EventAttendance = {
+      rsvp: { accepted: 30, pending: 5, declined: 5, total: 40 },
+      arrivals: {
+        confirmed: 30,
+        arrivedConfirmed: 21,
+        arrivedUnconfirmed: 1,
+        arrivedTotal: 22,
+      },
+    };
+
+    async function settle(): Promise<void> {
+      await new Promise<void>((resolve) => setTimeout(resolve));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    }
+
+    it('C11: una carga inicial y una de Realtime que responden en orden inverso dejan los conteos de la más nueva', async () => {
+      const initial = deferred<EventAttendance>();
+      const reload = deferred<EventAttendance>();
+      mockEventsRepo.attendanceFor
+        .mockReturnValueOnce(initial.promise)
+        .mockReturnValueOnce(reload.promise);
+
+      component.ionViewWillEnter();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+
+      reload.resolve(newerAttendance);
+      await settle();
+      initial.resolve(mockAttendance);
+      await settle();
+
+      expect(component.counts()).toEqual(newerAttendance.rsvp);
+      expect(component.arrivals()).toEqual(newerAttendance.arrivals);
+    });
+
+    it('una respuesta vieja de tareas y fotos tampoco pisa a la más nueva', async () => {
+      const oldTasks = deferred<TaskRow[]>();
+      const oldPhotos = deferred<EventPhoto[]>();
+      mockTasksRepo.list
+        .mockReturnValueOnce(oldTasks.promise)
+        .mockResolvedValueOnce([makeMockTask({ id: 'task-new' })]);
+      mockPhotosRepo.list
+        .mockReturnValueOnce(oldPhotos.promise)
+        .mockResolvedValueOnce([makeMockPhoto('p1'), makeMockPhoto('p2')]);
+
+      component.ionViewWillEnter();
+      await settle();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+      oldTasks.resolve([]);
+      oldPhotos.resolve([makeMockPhoto('p9')]);
+      await settle();
+
+      expect(component.tasks()?.map((task) => task.id)).toEqual(['task-new']);
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos()[1].id).toBe('p2');
+    });
+
+    it('las respuestas recientes viejas no pisan a las nuevas', async () => {
+      const oldRecent = deferred<{ total: number; items: RsvpLogEntry[] }>();
+      mockRsvpLogRepo.list
+        .mockReturnValueOnce(oldRecent.promise)
+        .mockResolvedValueOnce({ total: 7, items: [] });
+
+      component.ionViewWillEnter();
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+      oldRecent.resolve({ total: 1, items: [] });
+      await settle();
+
+      expect(component.recentRsvpTotal()).toBe(7);
+    });
+
+    it('una recarga fallida con el evento en pantalla conserva los conteos y muestra el aviso', async () => {
+      component.ionViewWillEnter();
+      await settle();
+      mockEventsRepo.attendanceFor.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+
+      expect(component.counts()).toEqual(mockAttendance.rsvp);
+      expect(component.arrivals()).toEqual(mockAttendance.arrivals);
+      expect(mockNotice.show).toHaveBeenCalledWith('Sin conexión', 'danger');
+    });
+
+    it('sin evento cargado, un fallo del resumen no muestra aviso y el error del evento sigue a pantalla completa', async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.error.set('No pudimos cargar el evento.');
+      mockEventsRepo.attendanceFor.mockRejectedValueOnce(new Error('Sin conexión'));
+
+      component.ionViewWillEnter();
+      await settle();
+
+      expect(mockNotice.show).not.toHaveBeenCalled();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        'No pudimos cargar el evento.',
+      );
+    });
+
+    it('una recarga fallida por Realtime con el contexto del evento fallando conserva el panel y muestra el aviso', async () => {
+      component.ionViewWillEnter();
+      await settle();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('Baby Shower Neiva');
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      const watchCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      watchCallback();
+      await settle();
+
+      const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+      expect(text).toContain('Baby Shower Neiva');
+      expect(component.error()).toBeNull();
+      expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
+    });
+
+    it('C13: no pasa isRelevantDelete a realtime.watch', () => {
+      component.ionViewWillEnter();
+
+      expect(mockRealtime.watch.mock.calls[0]).toHaveLength(4);
+    });
   });
 
   it('includes tasks, rsvp_log and event_photos in realtime watch', () => {
@@ -580,8 +727,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
   it('renders budget card without summary and without error toast if committedTotal fails', async () => {
     mockEventContext.isOwner.set(true);
     mockBudgetRepo.committedTotal.mockRejectedValue(new Error('Fetch failed'));
-    const toastCtrl = TestBed.inject(ToastController);
-    const toastSpy = vi.spyOn(toastCtrl, 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -596,13 +741,12 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     );
     expect(budgetElement).toBeTruthy();
     expect(budgetElement?.nativeElement.querySelector('.access-card__summary')).toBeNull();
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
   });
 
   it('renders budget card without summary and without error toast if getBudget fails', async () => {
     mockBudgetRepo.getBudget.mockRejectedValue(new Error('Fetch failed'));
     mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
-    const toastSpy = vi.spyOn(TestBed.inject(ToastController), 'create');
 
     component.ionViewWillEnter();
     await fixture.whenStable();
@@ -611,7 +755,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
     expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-123');
     expect(component.budgetSummaryText()).toBeNull();
     expect(fixture.nativeElement.textContent).toContain('Presupuesto y gastos');
-    expect(toastSpy).not.toHaveBeenCalled();
+    expect(mockNotice.show).not.toHaveBeenCalled();
   });
 
   it('pide committedTotal sin esperar a que responda getBudget', async () => {
@@ -912,8 +1056,6 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
 
     it('renders card with title only and without toast when PhotosRepository.list fails, keeping rest of dashboard loaded', async () => {
       mockPhotosRepo.list.mockRejectedValue(new Error('Connection error'));
-      const toastCtrl = TestBed.inject(ToastController);
-      const toastSpy = vi.spyOn(toastCtrl, 'create');
 
       component.ionViewWillEnter();
       await fixture.whenStable();
@@ -922,7 +1064,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(mockPhotosRepo.list).toHaveBeenCalledWith('event-123');
       expect(component.photoCount()).toBeNull();
       expect(component.photoSummaryText()).toBeNull();
-      expect(toastSpy).not.toHaveBeenCalled();
+      expect(mockNotice.show).not.toHaveBeenCalled();
 
       expect(component.counts().total).toBe(40);
       expect(fixture.nativeElement.textContent).toContain('Resumen de asistencia');

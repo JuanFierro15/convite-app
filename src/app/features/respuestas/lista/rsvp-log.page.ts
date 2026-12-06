@@ -23,9 +23,11 @@ import {
   ViewWillLeave,
 } from '@ionic/angular';
 import {
+  NoticeService,
   RealtimeService,
   RsvpLogEntry,
   RsvpLogRepository,
+  ScreenLoad,
 } from '../../../core';
 import {
   EmptyStateComponent,
@@ -59,15 +61,17 @@ export const RSVP_LOG_PAGE_SIZE = 10;
 export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
   private readonly rsvpLogRepo = inject(RsvpLogRepository);
   private readonly realtime = inject(RealtimeService);
+  private readonly notice = inject(NoticeService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly screenLoad = new ScreenLoad();
 
   readonly id = input.required<string>();
 
   readonly entries = signal<RsvpLogEntry[]>([]);
   readonly total = signal<number>(0);
   readonly page = signal<number>(1);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly now = signal<Date>(new Date());
 
   readonly totalPages = computed(() =>
@@ -84,7 +88,8 @@ export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
 
   private stopRealtime: (() => void) | null = null;
   private nowTimer: ReturnType<typeof setInterval> | null = null;
-  private hasLoadedOnce = false;
+  // Última página pedida (no la última que llegó): la recarga por Realtime y los botones parten de ella.
+  private requestedPage = 1;
   private loadedEventId: string | null = null;
 
   constructor() {
@@ -100,15 +105,14 @@ export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
     // Al volver del detalle de una invitación se conserva la página en la que estaba.
     if (this.loadedEventId !== eventId) {
       this.loadedEventId = eventId;
-      this.hasLoadedOnce = false;
+      this.screenLoad.reset();
+      this.requestedPage = 1;
       this.page.set(1);
       this.entries.set([]);
       this.total.set(0);
-      this.error.set(null);
-      this.loading.set(true);
     }
 
-    void this.loadPage(this.page());
+    void this.loadPage(this.requestedPage);
 
     this.stopRealtime?.();
     this.stopRealtime = this.realtime.watch(
@@ -128,13 +132,11 @@ export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async retryLoad(): Promise<void> {
-    this.hasLoadedOnce = false;
-    this.loading.set(true);
-    await this.loadPage(this.page());
+    await this.loadPage(this.requestedPage);
   }
 
   goToPreviousPage(): void {
-    const current = this.page();
+    const current = this.requestedPage;
     if (current > 1) {
       void this.loadPage(current - 1);
       this.scrollToListStart();
@@ -142,7 +144,7 @@ export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
   }
 
   goToNextPage(): void {
-    const current = this.page();
+    const current = this.requestedPage;
     if (current < this.totalPages()) {
       void this.loadPage(current + 1);
       this.scrollToListStart();
@@ -150,43 +152,62 @@ export class RsvpLogPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async reloadCurrentPage(): Promise<void> {
-    await this.loadPage(this.page());
+    await this.loadPage(this.requestedPage);
   }
 
   async loadPage(targetPage: number): Promise<void> {
     const eventId = this.id();
-    if (!this.hasLoadedOnce) {
-      this.loading.set(true);
+    this.requestedPage = targetPage;
+
+    const outcome = await this.screenLoad.run({
+      fetch: async () => {
+        let requested = targetPage;
+        let result = await this.fetchPage(eventId, requested);
+        // Si la página pedida quedó fuera de rango (por ejemplo, tras un borrado), se trae
+        // en esta misma carga la última válida, para no mostrar un estado intermedio vacío.
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const lastPage = this.pagesFor(result.total);
+          if (requested <= lastPage) {
+            break;
+          }
+          requested = lastPage;
+          result = await this.fetchPage(eventId, requested);
+        }
+        // Si tras los intentos de ajuste la página sigue fuera de rango, se pide la 1 para
+        // garantizar que página y filas correspondan siempre a la misma consulta válida.
+        if (requested > this.pagesFor(result.total)) {
+          requested = 1;
+          result = await this.fetchPage(eventId, requested);
+        }
+        return { page: requested, ...result };
+      },
+      apply: ({ page, total, items }) => {
+        this.total.set(total);
+        this.page.set(page);
+        this.entries.set(items);
+        this.requestedPage = page;
+      },
+      errorMessage: (err) =>
+        err instanceof Error ? err.message : 'No pudimos cargar las respuestas. Inténtalo de nuevo.',
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
+
+    // Una página que no llegó no se queda como la pedida: la siguiente recarga parte de la que se ve.
+    if (outcome === 'failed' && this.requestedPage === targetPage) {
+      this.requestedPage = this.page();
     }
-    this.error.set(null);
+  }
 
-    try {
-      const pageResult = await this.rsvpLogRepo.list(eventId, {
-        limit: RSVP_LOG_PAGE_SIZE,
-        offset: (targetPage - 1) * RSVP_LOG_PAGE_SIZE,
-      });
+  private async fetchPage(eventId: string, page: number) {
+    const result = await this.rsvpLogRepo.list(eventId, {
+      limit: RSVP_LOG_PAGE_SIZE,
+      offset: (page - 1) * RSVP_LOG_PAGE_SIZE,
+    });
+    return { total: result.total, items: result.items };
+  }
 
-      this.total.set(pageResult.total);
-      const computedTotalPages = Math.max(1, Math.ceil(pageResult.total / RSVP_LOG_PAGE_SIZE));
-
-      if (targetPage > computedTotalPages) {
-        this.page.set(computedTotalPages);
-        await this.loadPage(computedTotalPages);
-        return;
-      }
-
-      this.page.set(targetPage);
-      this.entries.set(pageResult.items);
-      this.hasLoadedOnce = true;
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'No pudimos cargar las respuestas. Inténtalo de nuevo.';
-      this.error.set(message);
-    } finally {
-      this.loading.set(false);
-    }
+  private pagesFor(total: number): number {
+    return Math.max(1, Math.ceil(total / RSVP_LOG_PAGE_SIZE));
   }
 
   private startNowTimer(): void {

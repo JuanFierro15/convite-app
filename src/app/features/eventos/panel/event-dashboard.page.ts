@@ -25,7 +25,6 @@ import {
   IonSpinner,
   IonTitle,
   IonToolbar,
-  ToastController,
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
@@ -50,11 +49,15 @@ import {
   ArrivalSessionService,
   BudgetRepository,
   EventContextService,
+  EventRow,
   EventsRepository,
+  InvitationBatchRow,
+  NoticeService,
   RealtimeService,
   RsvpCounts,
   RsvpLogEntry,
   RsvpLogRepository,
+  ScreenLoad,
   TABLES_ENABLED,
   TaskRow,
   TasksRepository,
@@ -127,16 +130,50 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
   private readonly realtime = inject(RealtimeService);
   private readonly themeService = inject(ThemeService);
   private readonly router = inject(Router);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
+  private readonly screenLoad = new ScreenLoad();
   private readonly destroyRef = inject(DestroyRef);
 
   readonly id = input.required<string>();
 
   protected readonly tablesEnabled = TABLES_ENABLED;
 
-  readonly event = this.eventContext.event;
-  readonly isOwner = this.eventContext.isOwner;
-  readonly error = this.eventContext.error;
+  private readonly lastGoodEvent = signal<EventRow | null>(null);
+  private readonly lastGoodIsOwner = signal<boolean | null>(null);
+  private readonly lastGoodBatches = signal<InvitationBatchRow[] | null>(null);
+
+  readonly event = computed<EventRow | null>(() => {
+    const current = this.eventContext.event();
+    if (current) {
+      return current;
+    }
+    const cached = this.lastGoodEvent();
+    return cached?.id === this.id() ? cached : null;
+  });
+
+  readonly isOwner = computed<boolean>(() => {
+    if (this.eventContext.event() !== null) {
+      return this.eventContext.isOwner();
+    }
+    if (this.lastGoodEvent()?.id === this.id()) {
+      return this.lastGoodIsOwner() ?? this.eventContext.isOwner();
+    }
+    return this.eventContext.isOwner();
+  });
+
+  private readonly batches = computed<InvitationBatchRow[]>(() => {
+    if (this.eventContext.event() !== null) {
+      return this.eventContext.batches();
+    }
+    if (this.lastGoodEvent()?.id === this.id()) {
+      return this.lastGoodBatches() ?? this.eventContext.batches();
+    }
+    return this.eventContext.batches();
+  });
+
+  readonly error = computed<string | null>(() =>
+    this.event() !== null ? null : this.eventContext.error(),
+  );
   readonly counts = signal<RsvpCounts>({
     accepted: 0,
     pending: 0,
@@ -193,10 +230,10 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
   readonly recentRsvpError = signal<boolean>(false);
   readonly now = signal<Date>(new Date());
   private nowTimer: ReturnType<typeof setInterval> | null = null;
-  private readonly initialLoading = signal<boolean>(true);
+  private recentRsvpTicket = 0;
 
   readonly loading = computed<boolean>(
-    () => (this.initialLoading() || this.eventContext.loading()) && this.event() === null,
+    () => (this.screenLoad.loading() || this.eventContext.loading()) && this.event() === null,
   );
 
   readonly countdownCoverUrl = computed(() =>
@@ -253,7 +290,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
     }
     const deadline = nextDeadline(
       currentEvent.rsvp_deadline,
-      this.eventContext.batches(),
+      this.batches(),
       this.now(),
     );
     return formatDayMonthBogota(deadline);
@@ -285,8 +322,12 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
 
   ionViewWillEnter(): void {
     const eventId = this.id();
-    if (this.eventContext.event()?.id !== eventId) {
+    if (this.event()?.id !== eventId) {
       this.eventContext.clear();
+      this.lastGoodEvent.set(null);
+      this.lastGoodIsOwner.set(null);
+      this.lastGoodBatches.set(null);
+      this.screenLoad.reset();
       this.budgetSummaryText.set(null);
       this.tasks.set(null);
       this.counts.set({ accepted: 0, pending: 0, declined: 0, total: 0 });
@@ -305,8 +346,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
       this.thumbnailUrls.set({});
     }
     this.startNowTimer();
-    this.initialLoading.set(true);
-    void this.loadDashboard(eventId, { isInitial: true, forceEvent: true });
+    void this.loadDashboard(eventId, { forceEvent: true });
     void this.arrivalSession.prefetch(eventId);
 
     this.stopRealtime?.();
@@ -314,7 +354,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
       eventId,
       ['events', 'guests', 'tasks', 'rsvp_log', 'event_photos'],
       () => {
-        void this.loadDashboard(this.id(), { isInitial: false, forceEvent: true });
+        void this.loadDashboard(this.id(), { forceEvent: true });
       },
       this.destroyRef,
     );
@@ -331,8 +371,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async retryLoad(): Promise<void> {
-    this.initialLoading.set(true);
-    await this.loadDashboard(this.id(), { isInitial: true, forceEvent: true });
+    await this.loadDashboard(this.id(), { forceEvent: true });
   }
 
   async retryRecentRsvp(): Promise<void> {
@@ -357,78 +396,123 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
   }
 
   private async loadRecentRsvp(eventId: string): Promise<void> {
+    this.recentRsvpTicket += 1;
+    const ticket = this.recentRsvpTicket;
     try {
       const page = await this.rsvpLogRepo.list(eventId, { limit: RECENT_RSVP_LIMIT, offset: 0 });
+      if (ticket !== this.recentRsvpTicket) {
+        return;
+      }
       this.recentRsvpEntries.set(page.items);
       this.recentRsvpTotal.set(page.total);
       this.recentRsvpError.set(false);
     } catch {
+      if (ticket !== this.recentRsvpTicket) {
+        return;
+      }
       this.recentRsvpError.set(true);
-    } finally {
-      this.recentRsvpLoading.set(false);
     }
+    this.recentRsvpLoading.set(false);
   }
 
   private async loadDashboard(
     eventId: string,
-    options: { isInitial?: boolean; forceEvent?: boolean } = {},
+    options: { forceEvent?: boolean } = {},
   ): Promise<void> {
-    const isInitial = options.isInitial ?? false;
-    const forceEvent = options.forceEvent ?? isInitial;
     void this.loadRecentRsvp(eventId);
-    try {
-      const [, attendanceResult] = await Promise.allSettled([
-        this.eventContext.load(eventId, { force: forceEvent }),
-        this.eventsRepo.attendanceFor(eventId),
-      ]);
-
-      if (attendanceResult.status === 'fulfilled') {
-        this.counts.set(attendanceResult.value.rsvp);
-        this.arrivals.set(attendanceResult.value.arrivals);
-      } else if (this.eventContext.event() !== null) {
-        const reason: unknown = attendanceResult.reason;
-        const message =
-          reason instanceof Error
-            ? reason.message
-            : 'No pudimos cargar el resumen del evento.';
-        await this.showErrorToast(message);
-      }
-
-      try {
-        const tasks = await this.tasksRepo.list(eventId);
-        this.tasks.set(tasks);
-      } catch {
-        this.tasks.set(null);
-      }
-
-      if (this.isOwner()) {
-        try {
-          const [budget, total] = await Promise.all([
-            this.budgetRepo.getBudget(eventId),
-            this.budgetRepo.committedTotal(eventId),
-          ]);
-          this.budgetSummaryText.set(budgetCardText(budget, total));
-        } catch {
-          this.budgetSummaryText.set(null);
+    await this.screenLoad.run({
+      fetch: async () => {
+        const [contextResult, attendanceResult] = await Promise.allSettled([
+          this.eventContext.load(eventId, { force: options.forceEvent ?? true }),
+          this.eventsRepo.attendanceFor(eventId),
+        ]);
+        const contextError =
+          contextResult.status === 'rejected'
+            ? contextResult.reason instanceof Error
+              ? contextResult.reason.message
+              : 'No pudimos cargar el evento.'
+            : this.eventContext.error();
+        const loadedEvent = this.eventContext.event();
+        const loadedIsOwner = this.eventContext.isOwner();
+        const loadedBatches = this.eventContext.batches();
+        const owner = loadedEvent ? loadedIsOwner : this.isOwner();
+        const [tasks, budget, photos] = await Promise.all([
+          this.tasksRepo.list(eventId).catch(() => null),
+          owner
+            ? Promise.all([
+                this.budgetRepo.getBudget(eventId),
+                this.budgetRepo.committedTotal(eventId),
+              ])
+                .then(([budgetValue, total]) => budgetCardText(budgetValue, total))
+                .catch(() => null)
+            : Promise.resolve<string | null | undefined>(undefined),
+          this.photosRepo.list(eventId).catch(() => null),
+        ]);
+        return {
+          contextError,
+          loadedEvent,
+          loadedIsOwner,
+          loadedBatches,
+          attendanceResult,
+          tasks,
+          budget,
+          photos,
+        };
+      },
+      apply: ({
+        contextError,
+        loadedEvent,
+        loadedIsOwner,
+        loadedBatches,
+        attendanceResult,
+        tasks,
+        budget,
+        photos,
+      }) => {
+        const hadGoodEvent = this.lastGoodEvent()?.id === eventId;
+        if (loadedEvent && loadedEvent.id === eventId) {
+          this.lastGoodEvent.set(loadedEvent);
+          this.lastGoodIsOwner.set(loadedIsOwner);
+          this.lastGoodBatches.set(loadedBatches);
+        } else if (contextError) {
+          if (hadGoodEvent) {
+            void this.notice.show(contextError, 'danger');
+          }
+        } else if (loadedEvent === null) {
+          // El servicio respondió sin error pero sin evento: ya no existe o se perdió el acceso.
+          this.lastGoodEvent.set(null);
+          this.lastGoodIsOwner.set(null);
+          this.lastGoodBatches.set(null);
         }
-      }
 
-      try {
-        const photos = await this.photosRepo.list(eventId);
-        this.photoCount.set(photos.length);
-        const recent = photos.slice(0, 3);
-        this.recentPhotos.set(recent);
-        this.loadThumbnails(recent);
-      } catch {
-        this.photoCount.set(null);
-        this.recentPhotos.set([]);
-        this.thumbnailUrls.set({});
-      }
-    } finally {
-      if (isInitial) {
-        this.initialLoading.set(false);
-      }
-    }
+        if (attendanceResult.status === 'fulfilled') {
+          this.counts.set(attendanceResult.value.rsvp);
+          this.arrivals.set(attendanceResult.value.arrivals);
+        } else if (!contextError && this.event() !== null) {
+          const reason: unknown = attendanceResult.reason;
+          const message =
+            reason instanceof Error ? reason.message : 'No pudimos cargar el resumen del evento.';
+          void this.notice.show(message, 'danger');
+        }
+        this.tasks.set(tasks);
+        if (budget !== undefined) {
+          this.budgetSummaryText.set(budget);
+        }
+        if (photos) {
+          this.photoCount.set(photos.length);
+          const recent = photos.slice(0, 3);
+          this.recentPhotos.set(recent);
+          this.loadThumbnails(recent);
+        } else {
+          this.photoCount.set(null);
+          this.recentPhotos.set([]);
+          this.thumbnailUrls.set({});
+        }
+      },
+      errorMessage: (err) =>
+        err instanceof Error ? err.message : 'No pudimos cargar el resumen del evento.',
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   private loadThumbnails(photos: EventPhoto[]): void {
@@ -452,15 +536,5 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
           // Si falla la descarga de la miniatura, se mantiene el skeleton.
         });
     }
-  }
-
-  private async showErrorToast(message: string): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      color: 'danger',
-      position: 'bottom',
-    });
-    await toast.present();
   }
 }

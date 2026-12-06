@@ -21,7 +21,6 @@ import {
   IonTitle,
   IonToolbar,
   RefresherCustomEvent,
-  ToastController,
   ViewWillEnter,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -34,6 +33,8 @@ import {
   EventRow,
   EventSummary,
   EventsRepository,
+  NoticeService,
+  ScreenLoad,
   ThemeService,
   daysUntil,
   formatShortDate,
@@ -74,13 +75,13 @@ export class EventListPage implements ViewWillEnter {
   private readonly router = inject(Router);
   private readonly actionSheetCtrl = inject(ActionSheetController);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
+  private readonly screenLoad = new ScreenLoad();
   private readonly authReady$ = toObservable(this.auth.ready);
 
   readonly events = signal<EventSummary[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly hasLoadedOnce = signal<boolean>(false);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
 
   readonly skeletonItems = [1, 2, 3] as const;
 
@@ -118,27 +119,15 @@ export class EventListPage implements ViewWillEnter {
   }
 
   async loadEvents(): Promise<void> {
-    this.loading.set(true);
-    this.error.set(null);
-
-    try {
-      const list = await this.eventsRepo.listMine();
-      this.events.set(list);
-      this.hasLoadedOnce.set(true);
-    } catch (err) {
-      const message =
+    await this.screenLoad.run({
+      fetch: () => this.eventsRepo.listMine(),
+      apply: (list) => this.events.set(list),
+      errorMessage: (err) =>
         err instanceof Error && err.message
           ? err.message
-          : 'No pudimos cargar tus eventos. Inténtalo de nuevo.';
-      if (this.hasLoadedOnce() && this.events().length > 0) {
-        await this.showErrorToast(message);
-      } else {
-        this.hasLoadedOnce.set(false);
-        this.error.set(message);
-      }
-    } finally {
-      this.loading.set(false);
-    }
+          : 'No pudimos cargar tus eventos. Inténtalo de nuevo.',
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   async handleRefresh(event: RefresherCustomEvent): Promise<void> {
@@ -268,15 +257,5 @@ export class EventListPage implements ViewWillEnter {
       return 0;
     }
     return Math.round((accepted / total) * 100);
-  }
-
-  private async showErrorToast(message: string): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      color: 'danger',
-      position: 'bottom',
-    });
-    await toast.present();
   }
 }
