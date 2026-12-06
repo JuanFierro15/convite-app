@@ -647,6 +647,9 @@ export class InvitationSendPage implements ViewWillEnter {
   }
 
   private isRelevantDelete(table: RealtimeTable, id: string): boolean {
+    if (!this.screenLoad.hasLoadedOnce || this.screenLoad.busy) {
+      return true;
+    }
     const items = this.invitations();
     if (table === 'invitations') {
       return items.some((inv) => inv.id === id);

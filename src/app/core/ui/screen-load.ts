@@ -17,14 +17,20 @@ export class ScreenLoad {
 
   private counter = 0;
   private loadedOnce = false;
+  private inFlight = false;
 
   get hasLoadedOnce(): boolean {
     return this.loadedOnce;
   }
 
+  get busy(): boolean {
+    return this.inFlight;
+  }
+
   reset(): void {
     this.counter += 1;
     this.loadedOnce = false;
+    this.inFlight = false;
     this.loading.set(true);
     this.error.set(null);
   }
@@ -32,6 +38,7 @@ export class ScreenLoad {
   async run<T>(options: ScreenLoadRun<T>): Promise<ScreenLoadOutcome> {
     this.counter += 1;
     const ticket = this.counter;
+    this.inFlight = true;
 
     if (!this.loadedOnce) {
       this.loading.set(true);
@@ -74,6 +81,7 @@ export class ScreenLoad {
 
     if (ticket === this.counter) {
       this.loading.set(false);
+      this.inFlight = false;
     }
     return outcome;
   }

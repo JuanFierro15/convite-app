@@ -1297,5 +1297,44 @@ describe('InvitationSendPage', () => {
 
       expect(options.isRelevantDelete!('gifts', 'gft-1')).toBe(true);
     });
+
+    it('C2: isRelevantDelete devuelve true para ids ajenos antes de la primera carga buena y durante una recarga en curso, y false en reposo', async () => {
+      const firstLoad = deferred<InvitationWithGuests[]>();
+      const reloadLoad = deferred<InvitationWithGuests[]>();
+      mockInvitationsRepo.list
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+
+      const options = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: RealtimeTable, id: string) => boolean;
+      };
+      const isRelevant = options.isRelevantDelete!;
+      expect(isRelevant('invitations', 'inv-ajena')).toBe(true);
+      expect(isRelevant('guests', 'gst-ajeno')).toBe(true);
+
+      firstLoad.resolve([invitationA, invitationB, invitationC]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
+      expect(isRelevant('guests', 'gst-ajeno')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('invitations', 'inv-ajena')).toBe(true);
+      expect(isRelevant('guests', 'gst-ajeno')).toBe(true);
+
+      reloadLoad.resolve([invitationA, invitationB, invitationC]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
+      expect(isRelevant('guests', 'gst-ajeno')).toBe(false);
+    });
   });
 });

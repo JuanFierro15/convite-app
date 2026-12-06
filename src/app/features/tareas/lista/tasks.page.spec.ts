@@ -915,5 +915,35 @@ describe('TasksPage', () => {
 
       expect(isRelevant('tasks', 'cualquiera')).toBe(true);
     });
+
+    it('C2: isRelevantDelete devuelve true para tasks ajenos durante una recarga en curso y false al terminar', async () => {
+      const reloadLoad = createDeferred<TaskRow[]>();
+      mockTasksRepo.list
+        .mockResolvedValueOnce([...mockTasks])
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('tasks', 'task-ajena')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('tasks', 'task-ajena')).toBe(true);
+
+      reloadLoad.resolve([...mockTasks]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('tasks', 'task-ajena')).toBe(false);
+    });
   });
 });

@@ -836,5 +836,35 @@ describe('GiftListPage', () => {
       expect(isRelevant('gifts', 'cualquiera')).toBe(true);
       expect(isRelevant('gift_reservations', 'cualquiera')).toBe(true);
     });
+
+    it('C2: isRelevantDelete devuelve true para gifts y gift_reservations ajenos durante una recarga en curso y false al terminar', async () => {
+      const reloadLoad = createDeferred<GiftWithReservations[]>();
+      mockGiftsRepo.list
+        .mockResolvedValueOnce([mockRepeatable, mockFree, mockUnique])
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      await component.ionViewWillEnter();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('gifts', 'gift-ajeno')).toBe(false);
+      expect(isRelevant('gift_reservations', 'res-ajena')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('gifts', 'gift-ajeno')).toBe(true);
+      expect(isRelevant('gift_reservations', 'res-ajena')).toBe(true);
+
+      reloadLoad.resolve([mockRepeatable, mockFree, mockUnique]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('gifts', 'gift-ajeno')).toBe(false);
+      expect(isRelevant('gift_reservations', 'res-ajena')).toBe(false);
+    });
   });
 });

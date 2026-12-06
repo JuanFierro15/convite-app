@@ -246,7 +246,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       this.destroyRef,
       {
         isRelevantDelete: (table, id) => {
-          if (!this.screenLoad.hasLoadedOnce) {
+          if (!this.screenLoad.hasLoadedOnce || this.screenLoad.busy) {
             return true;
           }
           if (table === 'tasks') {

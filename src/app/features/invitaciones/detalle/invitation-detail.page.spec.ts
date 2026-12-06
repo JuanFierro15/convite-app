@@ -534,5 +534,50 @@ describe('InvitationDetailPage', () => {
 
       expect(options.isRelevantDelete!('tasks', 'tsk-1')).toBe(true);
     });
+
+    it('C2 y C3: isRelevantDelete devuelve true para ids ajenos y guests antes de cargar la invitación y durante una recarga, y false en reposo', async () => {
+      fixture.componentRef.setInput('invitationId', 'inv-2');
+      const firstLoad = deferred<InvitationWithGuests>();
+      const reloadLoad = deferred<InvitationWithGuests>();
+      mockInvitationsRepo.get
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(reloadLoad.promise);
+
+      component.ionViewWillEnter();
+
+      const options = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: RealtimeTable, id: string) => boolean;
+      };
+      const isRelevant = options.isRelevantDelete!;
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(true);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+      firstLoad.resolve(secondInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(false);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(true);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+      reloadLoad.resolve(secondInvitation);
+      await Promise.resolve();
+      await Promise.resolve();
+      await fixture.whenStable();
+
+      expect(isRelevant('invitations', 'inv-1')).toBe(false);
+      expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+      // Si cambia el invitationId antes de cargar la nueva invitación, guests también devuelve true.
+      fixture.componentRef.setInput('invitationId', 'inv-otra');
+      expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+    });
   });
 });

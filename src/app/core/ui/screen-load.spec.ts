@@ -44,10 +44,11 @@ describe('ScreenLoad', () => {
     reloadErrors = [];
   });
 
-  it('starts with loading true, error null and no first load', () => {
+  it('starts with loading true, error null, no first load and busy false', () => {
     expect(load.loading()).toBe(true);
     expect(load.error()).toBeNull();
     expect(load.hasLoadedOnce).toBe(false);
+    expect(load.busy).toBe(false);
   });
 
   it('C1: applies only the second run when the responses arrive in reverse order', async () => {
@@ -336,5 +337,56 @@ describe('ScreenLoad', () => {
     second.resolve('segundo');
     await outcome2;
     expect(load.hasLoadedOnce).toBe(true);
+  });
+
+  describe('busy', () => {
+    it('is true while a run is pending and returns to false on applied or failed', async () => {
+      expect(load.busy).toBe(false);
+
+      const first = deferred<string>();
+      const outcome1 = load.run(options(() => first.promise));
+      expect(load.busy).toBe(true);
+
+      first.resolve('ok');
+      expect(await outcome1).toBe('applied');
+      expect(load.busy).toBe(false);
+
+      const second = deferred<string>();
+      const outcome2 = load.run(options(() => second.promise));
+      expect(load.busy).toBe(true);
+
+      second.reject(new Error('fallo en recarga'));
+      expect(await outcome2).toBe('failed');
+      expect(load.busy).toBe(false);
+    });
+
+    it('stays true when an older run finishes stale and returns to false when the newest finishes', async () => {
+      const first = deferred<string>();
+      const second = deferred<string>();
+      const outcome1 = load.run(options(() => first.promise));
+      const outcome2 = load.run(options(() => second.promise));
+      expect(load.busy).toBe(true);
+
+      first.resolve('viejo');
+      expect(await outcome1).toBe('stale');
+      expect(load.busy).toBe(true);
+
+      second.resolve('nuevo');
+      expect(await outcome2).toBe('applied');
+      expect(load.busy).toBe(false);
+    });
+
+    it('returns to false when reset() is called and stays false if the stale run settles later', async () => {
+      const pending = deferred<string>();
+      const outcome = load.run(options(() => pending.promise));
+      expect(load.busy).toBe(true);
+
+      load.reset();
+      expect(load.busy).toBe(false);
+
+      pending.resolve('viejo');
+      expect(await outcome).toBe('stale');
+      expect(load.busy).toBe(false);
+    });
   });
 });

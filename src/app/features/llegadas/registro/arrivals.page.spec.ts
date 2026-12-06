@@ -960,6 +960,7 @@ describe('ArrivalsPage', () => {
       ],
     };
 
+    mockSession.snapshot.set(sampleSnapshot);
     mockSession.invitations.set([sampleInvitationView, secondInvitation, lastInvitation]);
     component.ionViewWillEnter();
     fixture.detectChanges();
@@ -980,6 +981,42 @@ describe('ArrivalsPage', () => {
     expect(isRelevant('guests', 'g-ajeno')).toBe(false);
 
     expect(isRelevant('tasks', 'task-1')).toBe(true);
+  });
+
+  it('C4: isRelevantDelete devuelve true con snapshot en null, loading o refreshing, y false en reposo para ids ajenos', async () => {
+    mockSession.snapshot.set(null);
+    mockSession.loading.set(false);
+    mockSession.refreshing.set(false);
+    mockSession.invitations.set([sampleInvitationView]);
+
+    component.ionViewWillEnter();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+      isRelevantDelete?: (table: string, id: string) => boolean;
+    };
+    const isRelevant = watchOptions.isRelevantDelete!;
+
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(true);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+    mockSession.snapshot.set(sampleSnapshot);
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+    mockSession.loading.set(true);
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(true);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+    mockSession.loading.set(false);
+    mockSession.refreshing.set(true);
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(true);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(true);
+
+    mockSession.refreshing.set(false);
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(false);
   });
 
   it('C11: los avisos conservan duración, color y posición esperados', async () => {

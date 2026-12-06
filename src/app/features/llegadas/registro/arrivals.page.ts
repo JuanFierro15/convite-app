@@ -193,6 +193,13 @@ export class ArrivalsPage implements ViewWillEnter, ViewWillLeave {
             this.destroyRef,
             {
               isRelevantDelete: (table, id) => {
+                if (
+                  this.session.snapshot() === null ||
+                  this.session.loading() ||
+                  this.session.refreshing()
+                ) {
+                  return true;
+                }
                 const invitations = this.session.invitations();
                 if (table === 'invitations') {
                   return invitations.some((inv) => inv.id === id);

@@ -433,13 +433,16 @@ export class InvitationDetailPage implements ViewWillEnter {
   }
 
   private isRelevantDelete(table: RealtimeTable, id: string): boolean {
+    if (!this.screenLoad.hasLoadedOnce || this.screenLoad.busy) {
+      return true;
+    }
     if (table === 'invitations') {
       return id === this.invitationId();
     }
     if (table === 'guests') {
       const current = this.invitation();
       if (!current || current.id !== this.invitationId()) {
-        return false;
+        return true;
       }
       return current.guests.some((guest) => guest.id === id);
     }
