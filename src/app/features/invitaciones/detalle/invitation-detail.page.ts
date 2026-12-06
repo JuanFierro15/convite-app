@@ -47,8 +47,11 @@ import {
   InvitationStatus,
   InvitationWithGuests,
   InvitationsRepository,
+  NoticeService,
   RealtimeService,
+  RealtimeTable,
   Rsvp,
+  ScreenLoad,
   batchLabel,
   effectiveDeadline,
   formatDayMonth,
@@ -99,6 +102,7 @@ export class InvitationDetailPage implements ViewWillEnter {
   private readonly invitationsRepository = inject(InvitationsRepository);
   private readonly realtime = inject(RealtimeService);
   private readonly invitationActions = inject(InvitationActionsService);
+  private readonly notice = inject(NoticeService);
   private readonly alertController = inject(AlertController);
   private readonly modalController = inject(ModalController);
   private readonly router = inject(Router);
@@ -107,16 +111,16 @@ export class InvitationDetailPage implements ViewWillEnter {
   readonly id = input.required<string>();
   readonly invitationId = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly invitation = signal<InvitationWithGuests | null>(null);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly deleting = signal<boolean>(false);
   readonly clearingSent = signal<boolean>(false);
 
   private stopRealtime: (() => void) | null = null;
   private watchedEventId: string | null = null;
   private loadedInvitationId: string | null = null;
-  private hasLoadedOnce = false;
 
   readonly defaultBackHref = computed(() => `/eventos/${this.id()}/invitaciones`);
 
@@ -178,8 +182,6 @@ export class InvitationDetailPage implements ViewWillEnter {
   }
 
   async retryLoad(): Promise<void> {
-    this.loading.set(true);
-    this.error.set(null);
     await Promise.all([
       this.eventContext.load(this.id(), { force: true }),
       this.reloadInvitation(),
@@ -375,15 +377,10 @@ export class InvitationDetailPage implements ViewWillEnter {
     }
 
     if (this.loadedInvitationId !== null && this.loadedInvitationId !== invId) {
-      this.hasLoadedOnce = false;
+      this.screenLoad.reset();
       this.invitation.set(null);
-      this.error.set(null);
     }
-
-    if (!this.hasLoadedOnce) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
+    this.loadedInvitationId = invId;
 
     this.ensureRealtime(eventId);
 
@@ -404,22 +401,16 @@ export class InvitationDetailPage implements ViewWillEnter {
       return;
     }
 
-    try {
-      const data = await this.invitationsRepository.get(invId);
-      this.invitation.set(data);
-      this.error.set(null);
-      this.hasLoadedOnce = true;
-      this.loadedInvitationId = invId;
-    } catch (err) {
-      const message = userMessage(err, 'No pudimos cargar la invitación. Inténtalo de nuevo.');
-      if (!this.invitation()) {
-        this.error.set(message);
-      } else {
-        await this.invitationActions.showError(err);
-      }
-    } finally {
-      this.loading.set(false);
-    }
+    await this.screenLoad.run({
+      fetch: () => this.invitationsRepository.get(invId),
+      apply: (data) => {
+        this.invitation.set(data);
+        this.loadedInvitationId = invId;
+      },
+      errorMessage: (err) =>
+        userMessage(err, 'No pudimos cargar la invitación. Inténtalo de nuevo.'),
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   private ensureRealtime(eventId: string): void {
@@ -435,6 +426,23 @@ export class InvitationDetailPage implements ViewWillEnter {
         void this.reloadInvitation();
       },
       this.destroyRef,
+      {
+        isRelevantDelete: (table, id) => this.isRelevantDelete(table, id),
+      },
     );
+  }
+
+  private isRelevantDelete(table: RealtimeTable, id: string): boolean {
+    if (table === 'invitations') {
+      return id === this.invitationId();
+    }
+    if (table === 'guests') {
+      const current = this.invitation();
+      if (!current || current.id !== this.invitationId()) {
+        return false;
+      }
+      return current.guests.some((guest) => guest.id === id);
+    }
+    return true;
   }
 }

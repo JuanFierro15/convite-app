@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { Router, provideRouter } from '@angular/router';
-import { AlertController, ModalController, ScrollCustomEvent } from '@ionic/angular';
+import { AlertController, ModalController, ScrollCustomEvent, ToastController } from '@ionic/angular';
 import {
   AuthService,
   EventContextService,
@@ -11,6 +11,8 @@ import {
   InvitationWithGuests,
   InvitationsRepository,
   RealtimeService,
+  RealtimeTable,
+  UserError,
 } from '../../../core';
 import { InvitationActionsService } from '../invitation-actions.service';
 import { InvitationFormComponent } from '../formulario/invitation-form.component';
@@ -27,6 +29,7 @@ describe('InvitationListPage', () => {
   let component: InvitationListPage;
   let mockModalCtrl: { create: ReturnType<typeof vi.fn> };
   let mockAlertCtrl: { create: ReturnType<typeof vi.fn> };
+  let mockToastCtrl: { create: ReturnType<typeof vi.fn> };
   let mockModal: { present: ReturnType<typeof vi.fn>; onDidDismiss: ReturnType<typeof vi.fn> };
   let mockEventContext: {
     event: ReturnType<typeof signal<EventRow | null>>;
@@ -149,6 +152,11 @@ describe('InvitationListPage', () => {
     mockAlertCtrl = {
       create: vi.fn(),
     };
+    mockToastCtrl = {
+      create: vi.fn().mockResolvedValue({
+        present: vi.fn().mockResolvedValue(undefined),
+      }),
+    };
     mockEventContext = {
       event: signal(null),
       role: signal('owner'),
@@ -181,6 +189,7 @@ describe('InvitationListPage', () => {
         provideRouter([]),
         { provide: ModalController, useValue: mockModalCtrl },
         { provide: AlertController, useValue: mockAlertCtrl },
+        { provide: ToastController, useValue: mockToastCtrl },
         { provide: EventContextService, useValue: mockEventContext },
         { provide: InvitationsRepository, useValue: mockInvitationsRepo },
         { provide: AuthService, useValue: mockAuth },
@@ -1079,6 +1088,154 @@ describe('InvitationListPage', () => {
       fixture.detectChanges();
       expect(component.fabHidden()).toBe(false);
       component.ionViewWillLeave();
+    });
+  });
+
+  describe('carga segura, errores y borrados de Realtime', () => {
+    function deferred<T>(): {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+      reject: (err: unknown) => void;
+    } {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('C7: initializePage y Realtime que responden en orden inverso dejan la lista más nueva (segunda y última invitación)', async () => {
+      const firstLoad = deferred<InvitationWithGuests[]>();
+      const realtimeLoad = deferred<InvitationWithGuests[]>();
+      mockInvitationsRepo.list
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(realtimeLoad.promise);
+
+      const oldList: InvitationWithGuests[] = [
+        { ...invWithoutSend, id: 'old-1', group_name: 'Vieja 1' },
+        { ...invSent, id: 'old-2', group_name: 'Vieja 2' },
+        { ...invNoPhone, id: 'old-3', group_name: 'Vieja 3' },
+      ];
+      const newList: InvitationWithGuests[] = [
+        { ...invWithoutSend, id: 'new-1', group_name: 'Nueva 1' },
+        { ...invSent, id: 'new-2', group_name: 'Nueva 2' },
+        { ...invNoPhone, id: 'new-3', group_name: 'Nueva 3' },
+      ];
+
+      component.ionViewWillEnter();
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      realtimeLoad.resolve(newList);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      firstLoad.resolve(oldList);
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.invitations().map((item) => item.id)).toEqual(['new-1', 'new-2', 'new-3']);
+      expect(component.invitations()[1].group_name).toBe('Nueva 2');
+      expect(component.invitations()[2].group_name).toBe('Nueva 3');
+      expect(component.loading()).toBe(false);
+    });
+
+    it('C3: la primera carga fallida muestra el error a pantalla completa con Reintentar y al reintentar recupera', async () => {
+      mockInvitationsRepo.list.mockRejectedValueOnce(new UserError('Sin permiso para este evento.'));
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.loading()).toBe(false);
+      expect(component.error()).toBe('Sin permiso para este evento.');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      const emptyState = fixture.nativeElement.querySelector('app-empty-state');
+      expect(emptyState?.textContent).toContain('Sin permiso para este evento.');
+      expect(emptyState?.textContent).toContain('Reintentar');
+
+      mockInvitationsRepo.list.mockResolvedValueOnce([invWithoutSend, invSent, invNoPhone]);
+      await component.retryLoad();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.invitations()[1].id).toBe('inv-2');
+      expect(component.invitations()[2].id).toBe('inv-3');
+    });
+
+    it('C3: una recarga fallida con datos conserva la lista en pantalla y muestra el aviso en danger', async () => {
+      mockInvitationsRepo.list.mockResolvedValueOnce([invWithoutSend, invSent, invNoPhone]);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      mockInvitationsRepo.list.mockRejectedValueOnce(new Error('network timeout'));
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.invitations().map((item) => item.id)).toEqual(['inv-1', 'inv-2', 'inv-3']);
+      expect(component.invitations()[1].group_name).toBe('Familia Dos');
+      expect(component.invitations()[2].group_name).toBe('Familia Tres');
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'No pudimos cargar las invitaciones. Inténtalo de nuevo.',
+        color: 'danger',
+        duration: 3000,
+        position: 'bottom',
+      });
+    });
+
+    it('al cambiar de evento reinicia ScreenLoad y descarta una carga pendiente del evento anterior', async () => {
+      const oldEventLoad = deferred<InvitationWithGuests[]>();
+      mockInvitationsRepo.list.mockReturnValueOnce(oldEventLoad.promise);
+
+      component.ionViewWillEnter();
+      fixture.componentRef.setInput('id', 'evt-456');
+      mockInvitationsRepo.list.mockRejectedValueOnce(new Error('fallo en nuevo evento'));
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      oldEventLoad.resolve([invWithoutSend]);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(component.invitations()).toEqual([]);
+      expect(component.error()).toBe('No pudimos cargar las invitaciones. Inténtalo de nuevo.');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    });
+
+    it('C10 y C4: isRelevantDelete filtra por invitaciones y personas cargadas y devuelve true en otra tabla', async () => {
+      mockInvitationsRepo.list.mockResolvedValueOnce([invWithoutSend, invSent, invNoPhone]);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const options = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: RealtimeTable, id: string) => boolean;
+      };
+      expect(options?.isRelevantDelete).toBeTypeOf('function');
+
+      expect(options.isRelevantDelete!('invitations', 'inv-2')).toBe(true);
+      expect(options.isRelevantDelete!('invitations', 'inv-3')).toBe(true);
+      expect(options.isRelevantDelete!('invitations', 'inv-ajena')).toBe(false);
+
+      expect(options.isRelevantDelete!('guests', 'g-2')).toBe(true);
+      expect(options.isRelevantDelete!('guests', 'g-3')).toBe(true);
+      expect(options.isRelevantDelete!('guests', 'g-ajeno')).toBe(false);
+
+      expect(options.isRelevantDelete!('tasks', 'tsk-1')).toBe(true);
     });
   });
 });

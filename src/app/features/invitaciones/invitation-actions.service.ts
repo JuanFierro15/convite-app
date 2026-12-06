@@ -1,12 +1,13 @@
 import { Injectable, inject } from '@angular/core';
 import { Capacitor } from '@capacitor/core';
 import { Share } from '@capacitor/share';
-import { AlertController, ToastController } from '@ionic/angular';
+import { AlertController } from '@ionic/angular';
 import {
   EventContextService,
   EventRow,
   InvitationRow,
   InvitationsRepository,
+  NoticeService,
   effectiveDeadline,
   invitationMessage,
   reminderMessage,
@@ -25,7 +26,7 @@ export class InvitationActionsService {
   private readonly eventContext = inject(EventContextService);
   private readonly invitationsRepository = inject(InvitationsRepository);
   private readonly alertController = inject(AlertController);
-  private readonly toastController = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   whatsAppMessage(
     invitation: Pick<InvitationRow, 'group_name' | 'code' | 'kind' | 'batch_id'>,
@@ -222,13 +223,6 @@ export class InvitationActionsService {
     color: 'primary' | 'success' | 'warning' | 'danger' = 'primary',
     positionAnchor?: string,
   ): Promise<void> {
-    const toast = await this.toastController.create({
-      message,
-      duration: 3000,
-      color,
-      position: 'bottom',
-      ...(positionAnchor ? { positionAnchor } : {}),
-    });
-    await toast.present();
+    await this.notice.show(message, color, positionAnchor ? { positionAnchor } : undefined);
   }
 }
