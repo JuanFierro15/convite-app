@@ -337,4 +337,202 @@ describe('ArrivalSessionService', () => {
       expect(isListStale(future, fixedNow)).toBe(false);
     });
   });
+
+  describe('C9: ordenamiento de refresh y cambio de evento', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    function snapshotWithGroups(eventId: string, names: [string, string, string]): ArrivalSnapshot {
+      return {
+        ...testSnapshot,
+        eventId,
+        event: {
+          ...testSnapshot.event,
+          id: eventId,
+          name: `Evento ${eventId}`,
+        },
+        invitations: names.map((groupName, index) => ({
+          id: `${eventId}-inv-${index + 1}`,
+          code: `CODE${index + 1}23456`,
+          group_name: groupName,
+          kind: 'group',
+          guests: [
+            {
+              id: `${eventId}-g-${index + 1}`,
+              full_name: `Invitado ${groupName}`,
+              rsvp: 'accepted',
+              sort_order: 1,
+              arrived_at: null,
+              arrived_by: null,
+            },
+          ],
+        })),
+      };
+    }
+
+    it('dos refresh que responden en orden inverso dejan la lista de la más nueva', async () => {
+      await sessionService.open('event-1');
+
+      const olderSnap = snapshotWithGroups('event-1', ['Vieja 1', 'Vieja 2', 'Vieja 3']);
+      const newerSnap = snapshotWithGroups('event-1', ['Nueva 1', 'Nueva 2', 'Nueva 3']);
+
+      const first = createDeferred<ArrivalSnapshot>();
+      const second = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+
+      const p1 = sessionService.refresh();
+      const p2 = sessionService.refresh();
+
+      expect(sessionService.refreshing()).toBe(true);
+
+      second.resolve(newerSnap);
+      await p2;
+      expect(sessionService.refreshing()).toBe(false);
+
+      first.resolve(olderSnap);
+      await p1;
+
+      const names = sessionService.invitations().map((inv) => inv.group_name);
+      expect(names).toEqual(['Nueva 1', 'Nueva 2', 'Nueva 3']);
+      expect(sessionService.invitations()[1].group_name).toBe('Nueva 2');
+      expect(sessionService.invitations()[2].group_name).toBe('Nueva 3');
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.refreshing()).toBe(false);
+    });
+
+    it('refreshing() sigue en true cuando la actualización vieja termina primero y pasa a false al terminar la última', async () => {
+      await sessionService.open('event-1');
+
+      const olderSnap = snapshotWithGroups('event-1', ['Vieja 1', 'Vieja 2', 'Vieja 3']);
+      const newerSnap = snapshotWithGroups('event-1', ['Nueva 1', 'Nueva 2', 'Nueva 3']);
+
+      const first = createDeferred<ArrivalSnapshot>();
+      const second = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+
+      const p1 = sessionService.refresh();
+      const p2 = sessionService.refresh();
+
+      first.resolve(olderSnap);
+      await p1;
+
+      expect(sessionService.refreshing()).toBe(true);
+      expect(sessionService.snapshot()).toEqual(testSnapshot);
+
+      second.resolve(newerSnap);
+      await p2;
+
+      expect(sessionService.refreshing()).toBe(false);
+      expect(sessionService.invitations()[1].group_name).toBe('Nueva 2');
+      expect(sessionService.invitations()[2].group_name).toBe('Nueva 3');
+    });
+
+    it('el error de una actualización vieja no se muestra ni limpia refreshing antes de tiempo', async () => {
+      await sessionService.open('event-1');
+
+      const newerSnap = snapshotWithGroups('event-1', ['Buena 1', 'Buena 2', 'Buena 3']);
+
+      const first = createDeferred<ArrivalSnapshot>();
+      const second = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot
+        .mockReturnValueOnce(first.promise)
+        .mockReturnValueOnce(second.promise);
+
+      const p1 = sessionService.refresh();
+      const p2 = sessionService.refresh();
+
+      first.reject(new Error('Fallo viejo antes de la nueva'));
+      await p1;
+
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.refreshing()).toBe(true);
+
+      second.resolve(newerSnap);
+      await p2;
+
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.refreshing()).toBe(false);
+      expect(sessionService.invitations()[1].group_name).toBe('Buena 2');
+      expect(sessionService.invitations()[2].group_name).toBe('Buena 3');
+
+      const third = createDeferred<ArrivalSnapshot>();
+      const fourth = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot
+        .mockReturnValueOnce(third.promise)
+        .mockReturnValueOnce(fourth.promise);
+
+      const p3 = sessionService.refresh();
+      const p4 = sessionService.refresh();
+
+      const newestSnap = snapshotWithGroups('event-1', ['Última 1', 'Última 2', 'Última 3']);
+      fourth.resolve(newestSnap);
+      await p4;
+
+      third.reject(new Error('Fallo viejo después de la nueva'));
+      await p3;
+
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.invitations()[1].group_name).toBe('Última 2');
+      expect(sessionService.invitations()[2].group_name).toBe('Última 3');
+    });
+
+    it('una respuesta (buena o mala) del evento anterior no se aplica después de cambiar de evento', async () => {
+      await sessionService.open('event-1');
+
+      const event1Late = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot.mockReturnValueOnce(event1Late.promise);
+
+      const staleRefresh = sessionService.refresh();
+      expect(sessionService.refreshing()).toBe(true);
+
+      const event2Snap = snapshotWithGroups('event-2', ['Ev2 Uno', 'Ev2 Dos', 'Ev2 Tres']);
+      mockStore.read.mockResolvedValueOnce({ snapshot: event2Snap, pending: [] });
+      mockNetwork.online.set(false);
+
+      await sessionService.open('event-2');
+      expect(sessionService.eventId()).toBe('event-2');
+      expect(sessionService.refreshing()).toBe(false);
+
+      const event1LateSnap = snapshotWithGroups('event-1', ['Ev1 Uno', 'Ev1 Dos', 'Ev1 Tres']);
+      event1Late.resolve(event1LateSnap);
+      await staleRefresh;
+
+      expect(sessionService.snapshot()).toEqual(event2Snap);
+      expect(sessionService.invitations()[1].group_name).toBe('Ev2 Dos');
+      expect(sessionService.invitations()[2].group_name).toBe('Ev2 Tres');
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.refreshing()).toBe(false);
+
+      mockNetwork.online.set(true);
+      const event2LateFail = createDeferred<ArrivalSnapshot>();
+      mockSync.refreshSnapshot.mockReturnValueOnce(event2LateFail.promise);
+
+      const staleFailingRefresh = sessionService.refresh();
+      const event3Snap = snapshotWithGroups('event-3', ['Ev3 Uno', 'Ev3 Dos', 'Ev3 Tres']);
+      mockStore.read.mockResolvedValueOnce({ snapshot: event3Snap, pending: [] });
+      mockSync.refreshSnapshot.mockResolvedValueOnce(event3Snap);
+
+      await sessionService.open('event-3');
+      event2LateFail.reject(new Error('Error del evento 2'));
+      await staleFailingRefresh;
+
+      expect(sessionService.eventId()).toBe('event-3');
+      expect(sessionService.snapshot()).toEqual(event3Snap);
+      expect(sessionService.invitations()[1].group_name).toBe('Ev3 Dos');
+      expect(sessionService.invitations()[2].group_name).toBe('Ev3 Tres');
+      expect(sessionService.error()).toBeNull();
+      expect(sessionService.refreshing()).toBe(false);
+    });
+  });
 });

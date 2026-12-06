@@ -30,7 +30,6 @@ import {
   IonTitle,
   IonToolbar,
   ModalController,
-  ToastController,
   ViewWillEnter,
   ViewWillLeave,
 } from '@ionic/angular';
@@ -40,7 +39,9 @@ import {
   AuthService,
   EventContextService,
   NetworkStatusService,
+  NoticeService,
   RealtimeService,
+  ScreenLoad,
   toUserError,
 } from '../../core';
 import { CameraPermissionService } from '../../core/photos/camera-permission.service';
@@ -109,7 +110,7 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   private readonly auth = inject(AuthService);
   private readonly modalCtrl = inject(ModalController);
   private readonly actionSheetCtrl = inject(ActionSheetController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
   private readonly destroyRef = inject(DestroyRef);
 
   readonly id = input.required<string>();
@@ -119,9 +120,10 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
 
   readonly isNative = this.cameraPermission.isNative();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly photos = signal<EventPhoto[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly visibleCount = signal<number>(GALLERY_PAGE_CHUNK_SIZE);
 
   readonly thumbUrls = signal<Record<string, string>>({});
@@ -140,7 +142,7 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   readonly permissionKind = signal<'denied' | 'permanently-denied'>('denied');
 
   private stopRealtime: (() => void) | null = null;
-  private hasLoadedOnce = false;
+  private activeEventId: string | null = null;
 
   constructor() {
     addIcons({ add, close, imageOutline });
@@ -148,6 +150,16 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
 
   ionViewWillEnter(): void {
     const eventId = this.id();
+    if (this.activeEventId !== null && this.activeEventId !== eventId) {
+      this.screenLoad.reset();
+      this.photos.set([]);
+      this.visibleCount.set(GALLERY_PAGE_CHUNK_SIZE);
+      this.thumbUrls.set({});
+      this.thumbErrors.set({});
+      this.fetchingThumbs.clear();
+    }
+    this.activeEventId = eventId;
+
     void this.initialize(eventId);
 
     this.stopRealtime?.();
@@ -155,9 +167,20 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
       eventId,
       ['event_photos'],
       () => {
-        void this.loadPhotos(false);
+        void this.loadPhotos();
       },
       this.destroyRef,
+      {
+        isRelevantDelete: (table, id) => {
+          if (!this.screenLoad.hasLoadedOnce) {
+            return true;
+          }
+          if (table === 'event_photos') {
+            return this.photos().some((photo) => photo.id === id);
+          }
+          return true;
+        },
+      },
     );
   }
 
@@ -167,14 +190,12 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   }
 
   async retryLoad(): Promise<void> {
-    this.loading.set(true);
-    this.error.set(null);
     await this.initialize(this.id());
   }
 
   async handleRefresh(event: CustomEvent): Promise<void> {
     try {
-      await this.loadPhotos(false);
+      await this.loadPhotos();
     } finally {
       const target = event.target as HTMLIonRefresherElement | null;
       await target?.complete();
@@ -182,42 +203,46 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   }
 
   private async initialize(eventId: string): Promise<void> {
-    if (!this.hasLoadedOnce) {
-      this.loading.set(true);
-      this.error.set(null);
+    if (!this.screenLoad.hasLoadedOnce) {
+      this.screenLoad.loading.set(true);
+      this.screenLoad.error.set(null);
     }
 
     try {
-      await this.eventContext.load(eventId, { force: !this.hasLoadedOnce });
-      await this.loadPhotos(true);
+      await this.eventContext.load(eventId, { force: !this.screenLoad.hasLoadedOnce });
     } catch (err: unknown) {
-      if (!this.hasLoadedOnce) {
-        this.error.set(toUserError(err, 'No pudimos cargar las fotos.').message);
+      if (this.id() !== eventId) {
+        return;
       }
-    } finally {
-      this.loading.set(false);
+      const message = toUserError(err, 'No pudimos cargar las fotos.').message;
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(message);
+        this.screenLoad.loading.set(false);
+      } else {
+        await this.notice.show(message, 'danger');
+      }
+      return;
     }
+
+    if (this.id() !== eventId) {
+      return;
+    }
+
+    await this.loadPhotos();
   }
 
-  async loadPhotos(isInitial = false): Promise<void> {
-    if (isInitial && !this.hasLoadedOnce) {
-      this.loading.set(true);
-    }
-    this.error.set(null);
-
-    try {
-      const list = await this.photosRepo.list(this.id());
-      this.photos.set(list);
-      this.hasLoadedOnce = true;
-      this.loadVisibleThumbs();
-      PhotoViewerComponent.activeInstance?.syncPhotos(list);
-    } catch (err: unknown) {
-      if (!this.hasLoadedOnce) {
-        this.error.set(toUserError(err, 'No pudimos cargar las fotos.').message);
-      }
-    } finally {
-      this.loading.set(false);
-    }
+  async loadPhotos(): Promise<void> {
+    const eventId = this.id();
+    await this.screenLoad.run({
+      fetch: () => this.photosRepo.list(eventId),
+      apply: (list) => {
+        this.photos.set(list);
+        this.loadVisibleThumbs();
+        PhotoViewerComponent.activeInstance?.syncPhotos(list);
+      },
+      errorMessage: (err) => toUserError(err, 'No pudimos cargar las fotos.').message,
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   loadVisibleThumbs(): void {
@@ -282,19 +307,19 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
     }
 
     if (data?.deleted && data.deleted.length > 0) {
-      await this.loadPhotos(false);
+      await this.loadPhotos();
     }
   }
 
   async handleAddPhotoClick(): Promise<void> {
     if (!this.networkStatus.online()) {
-      await this.showToast('Sin conexión. Conéctate para subir fotos.', 'danger');
+      await this.notice.show('Sin conexión. Conéctate para subir fotos.', 'danger');
       return;
     }
 
     const inProgress = this.uploads().filter((u) => u.status !== 'failed').length;
     if (this.photos().length + inProgress >= PHOTO_LIMIT) {
-      await this.showToast('La galería llegó al límite de 300 fotos.', 'danger');
+      await this.notice.show('La galería llegó al límite de 300 fotos.', 'danger');
       return;
     }
 
@@ -341,12 +366,12 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   private async processCaptureOutcome(outcome: PhotoCaptureOutcome): Promise<void> {
     if (outcome.status === 'captured') {
       const result = await this.photoUpload.enqueue(this.id(), outcome.photos);
-      await this.loadPhotos(false);
+      await this.loadPhotos();
 
       if (result.uploaded > 0) {
         const msg =
           result.uploaded === 1 ? 'Foto subida' : `${result.uploaded} fotos subidas`;
-        await this.showToast(msg, 'success');
+        await this.notice.show(msg, 'success');
       }
 
       if (result.failed > 0) {
@@ -354,7 +379,7 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
           result.failed === 1
             ? 'No se pudo subir la foto'
             : `No se pudieron subir ${result.failed} fotos`;
-        await this.showToast(msg, 'danger');
+        await this.notice.show(msg, 'danger');
       }
     } else if (outcome.status === 'cancelled') {
       // No hacer nada
@@ -369,7 +394,7 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
       );
       this.permissionModalOpen.set(true);
     } else if (outcome.status === 'unavailable') {
-      await this.showToast('No pudimos abrir la cámara.', 'danger');
+      await this.notice.show('No pudimos abrir la cámara.', 'danger');
     }
   }
 
@@ -381,7 +406,7 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   async onPermissionOpenSettings(): Promise<void> {
     const opened = await this.cameraPermission.openAppSettings();
     if (!opened) {
-      await this.showToast(
+      await this.notice.show(
         'No pudimos abrir los ajustes. Ábrelos desde el celular.',
         'danger',
       );
@@ -396,22 +421,12 @@ export class GalleryPage implements ViewWillEnter, ViewWillLeave {
   async retryUpload(id: string): Promise<void> {
     const success = await this.photoUpload.retry(id);
     if (success) {
-      await this.loadPhotos(false);
-      await this.showToast('Foto subida', 'success');
+      await this.loadPhotos();
+      await this.notice.show('Foto subida', 'success');
     }
   }
 
   dismissUpload(id: string): void {
     this.photoUpload.dismiss(id);
-  }
-
-  private async showToast(message: string, color: 'success' | 'danger'): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

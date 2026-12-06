@@ -137,17 +137,33 @@ export class ArrivalSessionService {
     });
   }
 
+  private openCounter = 0;
+  private refreshCounter = 0;
+
   async open(eventId: string): Promise<void> {
+    this.openCounter += 1;
+    const openTicket = this.openCounter;
+    this.refreshCounter += 1;
     this.eventIdSignal.set(eventId);
     this.loadingSignal.set(true);
+    this.refreshingSignal.set(false);
     this.errorSignal.set(null);
 
     try {
       const state = await this.store.read(eventId);
+      if (openTicket !== this.openCounter || this.eventIdSignal() !== eventId) {
+        return;
+      }
       this.snapshotSignal.set(state.snapshot);
       this.pendingSignal.set(state.pending);
     } finally {
-      this.loadingSignal.set(false);
+      if (openTicket === this.openCounter && this.eventIdSignal() === eventId) {
+        this.loadingSignal.set(false);
+      }
+    }
+
+    if (openTicket !== this.openCounter || this.eventIdSignal() !== eventId) {
+      return;
     }
 
     await this.refresh();
@@ -159,18 +175,28 @@ export class ArrivalSessionService {
       return;
     }
 
+    this.refreshCounter += 1;
+    const ticket = this.refreshCounter;
     this.refreshingSignal.set(true);
     this.errorSignal.set(null);
 
     try {
       const fresh = await this.sync.refreshSnapshot(currentId);
+      if (ticket !== this.refreshCounter || this.eventIdSignal() !== currentId) {
+        return;
+      }
       this.snapshotSignal.set(fresh);
     } catch (err: unknown) {
+      if (ticket !== this.refreshCounter || this.eventIdSignal() !== currentId) {
+        return;
+      }
       // La pantalla lee el error desde el signal; relanzarlo dejaría promesas sin manejar en los llamados con void.
       const message = err instanceof Error ? err.message : String(err);
       this.errorSignal.set(message);
     } finally {
-      this.refreshingSignal.set(false);
+      if (ticket === this.refreshCounter && this.eventIdSignal() === currentId) {
+        this.refreshingSignal.set(false);
+      }
     }
   }
 

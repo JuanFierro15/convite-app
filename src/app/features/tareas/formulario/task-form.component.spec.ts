@@ -402,4 +402,39 @@ describe('TaskFormComponent', () => {
     expect(mockGuard.hasChanges()).toBe(false);
     expect(mockModalCtrl.dismiss).toHaveBeenCalledWith(null, 'delete');
   });
+
+  it('C11: muestra aviso de error con duración de 3500 ms y mensaje exacto o de respaldo al fallar el guardado', async () => {
+    const present = vi.fn().mockResolvedValue(undefined);
+    mockToastCtrl.create.mockResolvedValue({ present });
+    mockTasksRepo.save.mockRejectedValueOnce(new Error('Sin conexión al guardar'));
+
+    component.ngOnInit();
+    await fixture.whenStable();
+    component.form.controls.title.setValue('Confirmar música');
+    component.form.controls.due_date.setValue('2026-11-22');
+
+    await component.save();
+
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Sin conexión al guardar',
+      color: 'danger',
+      duration: 3500,
+      position: 'bottom',
+    });
+    expect(present).toHaveBeenCalledTimes(1);
+
+    mockToastCtrl.create.mockClear();
+    present.mockClear();
+    mockTasksRepo.save.mockRejectedValueOnce('fallo inesperado');
+
+    await component.save();
+
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Error al guardar la tarea',
+      color: 'danger',
+      duration: 3500,
+      position: 'bottom',
+    });
+    expect(present).toHaveBeenCalledTimes(1);
+  });
 });
