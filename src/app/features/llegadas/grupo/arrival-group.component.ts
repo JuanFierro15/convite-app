@@ -24,7 +24,6 @@ import {
   IonToolbar,
   ModalController,
   NavParams,
-  ToastController,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { closeOutline } from 'ionicons/icons';
@@ -34,6 +33,7 @@ import {
   ArrivalGuestView,
   ArrivalInvitationView,
   ArrivalSessionService,
+  NoticeService,
   arrivalRsvpSummary,
   formatInvitationCode,
   formatTime,
@@ -68,7 +68,7 @@ export class ArrivalGroupComponent implements OnInit {
   private readonly session = inject(ArrivalSessionService);
   private readonly modalCtrl = inject(ModalController);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
   private readonly navParams = inject(NavParams, { optional: true });
 
   private readonly invitationIdSignal = signal<string>('');
@@ -292,7 +292,7 @@ export class ArrivalGroupComponent implements OnInit {
         await this.session.undo(guest.id);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
-        await this.showToast(message, 'danger', 'arrival-group-footer');
+        await this.notice.show(message, 'danger', { positionAnchor: 'arrival-group-footer' });
       }
     }
   }
@@ -334,11 +334,11 @@ export class ArrivalGroupComponent implements OnInit {
         toastMessage = `Llegada registrada: ${inv.group_name}, ${added} personas`;
       }
 
-      await this.showToast(toastMessage, 'success');
+      await this.notice.show(toastMessage, 'success');
       await this.modalCtrl.dismiss(null, 'registered');
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
-      await this.showToast(message, 'danger', 'arrival-group-footer');
+      await this.notice.show(message, 'danger', { positionAnchor: 'arrival-group-footer' });
     } finally {
       this.saving.set(false);
     }
@@ -353,20 +353,5 @@ export class ArrivalGroupComponent implements OnInit {
         .map((guest) => guest.id);
       this.selectedGuestIds.set(acceptedPending);
     }
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success',
-    positionAnchor?: string,
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      color,
-      position: 'bottom',
-      ...(positionAnchor ? { positionAnchor } : {}),
-    });
-    await toast.present();
   }
 }

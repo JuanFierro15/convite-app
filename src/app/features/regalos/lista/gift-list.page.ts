@@ -30,7 +30,6 @@ import {
   IonTitle,
   IonToolbar,
   ModalController,
-  ToastController,
   ViewWillEnter,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -52,7 +51,9 @@ import {
   GiftReservationSummary,
   GiftWithReservations,
   GiftsRepository,
+  NoticeService,
   RealtimeService,
+  ScreenLoad,
   paginate,
 } from '../../../core';
 import { EmptyStateComponent, PaginationComponent, ScrollHintDirective } from '../../../shared';
@@ -100,13 +101,14 @@ export class GiftListPage implements ViewWillEnter {
   private readonly modalCtrl = inject(ModalController);
   private readonly alertCtrl = inject(AlertController);
   private readonly actionSheetCtrl = inject(ActionSheetController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   readonly id = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly gifts = signal<GiftWithReservations[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly addingSuggested = signal<boolean>(false);
   readonly deletingGiftId = signal<string | null>(null);
   readonly releasingReservationId = signal<string | null>(null);
@@ -118,7 +120,7 @@ export class GiftListPage implements ViewWillEnter {
 
   private stopRealtime: (() => void) | null = null;
   private watchedEventId: string | null = null;
-  private hasLoadedOnce = false;
+  private activeEventId: string | null = null;
 
   readonly repeatableGifts = computed<GiftWithReservations[]>(() =>
     this.gifts().filter((g) => g.kind === 'repeatable'),
@@ -198,40 +200,62 @@ export class GiftListPage implements ViewWillEnter {
 
   private async initializePage(forceContext: boolean): Promise<void> {
     const eventId = this.id();
-    if (this.watchedEventId !== null && this.watchedEventId !== eventId) {
-      this.hasLoadedOnce = false;
+    if (this.activeEventId !== null && this.activeEventId !== eventId) {
+      this.screenLoad.reset();
       this.gifts.set([]);
-      this.error.set(null);
     }
+    this.activeEventId = eventId;
 
-    if (!this.hasLoadedOnce) {
-      this.loading.set(true);
-      this.error.set(null);
+    if (!this.screenLoad.hasLoadedOnce) {
+      this.screenLoad.loading.set(true);
+      this.screenLoad.error.set(null);
     }
 
     try {
       await this.eventContext.load(eventId, { force: forceContext });
-      const contextError = this.eventContext.error();
-      if (contextError) {
-        if (!this.hasLoadedOnce) {
-          this.error.set(contextError);
-        } else {
-          await this.showToast(contextError, 'danger');
-        }
+    } catch (err) {
+      if (this.id() !== eventId) {
         return;
       }
-
-      if (this.eventContext.role() !== 'owner') {
-        await this.showToast('Solo los propietarios ven la lista de regalos.', 'danger');
-        await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
-        return;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'No pudimos cargar la lista de regalos.';
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(message);
+        this.screenLoad.loading.set(false);
+      } else {
+        await this.notice.show(message, 'danger');
       }
-
-      this.setupRealtime(eventId);
-      await this.loadGifts(!this.hasLoadedOnce);
-    } finally {
-      this.loading.set(false);
+      return;
     }
+
+    if (this.id() !== eventId) {
+      return;
+    }
+
+    const contextError = this.eventContext.error();
+    if (contextError) {
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(contextError);
+        this.screenLoad.loading.set(false);
+      } else {
+        await this.notice.show(contextError, 'danger');
+      }
+      return;
+    }
+
+    if (this.eventContext.role() !== 'owner') {
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.loading.set(false);
+      }
+      await this.notice.show('Solo los propietarios ven la lista de regalos.', 'danger');
+      await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
+      return;
+    }
+
+    this.setupRealtime(eventId);
+    await this.loadGifts();
   }
 
   onFilterChange(event: CustomEvent): void {
@@ -361,16 +385,16 @@ export class GiftListPage implements ViewWillEnter {
     this.addingSuggested.set(true);
     try {
       const added = await this.giftsRepo.addSuggested(this.id());
-      await this.loadGifts(false);
+      await this.loadGifts();
       if (added === 0) {
-        await this.showToast('Las opciones sugeridas ya estaban en la lista.', 'medium');
+        await this.notice.show('Las opciones sugeridas ya estaban en la lista.', 'medium');
       } else {
-        await this.showToast(`Agregamos ${added} opciones.`, 'success');
+        await this.notice.show(`Agregamos ${added} opciones.`, 'success');
       }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'No pudimos agregar las opciones sugeridas.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.addingSuggested.set(false);
     }
@@ -400,7 +424,7 @@ export class GiftListPage implements ViewWillEnter {
     await modal.present();
     const { role } = await modal.onWillDismiss();
     if (role === 'saved') {
-      await this.loadGifts(false);
+      await this.loadGifts();
     }
   }
 
@@ -480,11 +504,11 @@ export class GiftListPage implements ViewWillEnter {
     this.deletingGiftId.set(giftId);
     try {
       await this.giftsRepo.remove(giftId);
-      await this.loadGifts(false);
+      await this.loadGifts();
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'No pudimos borrar el regalo.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.deletingGiftId.set(null);
     }
@@ -497,11 +521,11 @@ export class GiftListPage implements ViewWillEnter {
     this.releasingReservationId.set(reservationId);
     try {
       await this.giftsRepo.releaseReservation(reservationId);
-      await this.loadGifts(false);
+      await this.loadGifts();
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'No pudimos liberar la reserva.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.releasingReservationId.set(null);
     }
@@ -517,50 +541,41 @@ export class GiftListPage implements ViewWillEnter {
       eventId,
       ['gifts', 'gift_reservations'],
       () => {
-        void this.loadGifts(false);
+        void this.loadGifts();
       },
       this.destroyRef,
+      {
+        isRelevantDelete: (table, id) => {
+          if (!this.screenLoad.hasLoadedOnce) {
+            return true;
+          }
+          if (table === 'gifts') {
+            return this.gifts().some((gift) => gift.id === id);
+          }
+          if (table === 'gift_reservations') {
+            return this.gifts().some((gift) =>
+              gift.reservations.some((reservation) => reservation.id === id),
+            );
+          }
+          return true;
+        },
+      },
     );
   }
 
-  private async loadGifts(showSpinner: boolean): Promise<void> {
-    if (showSpinner) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-    try {
-      const list = await this.giftsRepo.list(this.id());
-      this.gifts.set(list);
-      this.currentPage.set(this.pagedGifts().page);
-      this.error.set(null);
-      this.hasLoadedOnce = true;
-    } catch (err) {
-      const message =
+  private async loadGifts(): Promise<void> {
+    const eventId = this.id();
+    await this.screenLoad.run({
+      fetch: () => this.giftsRepo.list(eventId),
+      apply: (list) => {
+        this.gifts.set(list);
+        this.currentPage.set(this.pagedGifts().page);
+      },
+      errorMessage: (err) =>
         err instanceof Error && err.message
           ? err.message
-          : 'No pudimos cargar la lista de regalos.';
-      if (!this.hasLoadedOnce) {
-        this.error.set(message);
-      } else {
-        await this.showToast(message, 'danger');
-      }
-    } finally {
-      if (showSpinner) {
-        this.loading.set(false);
-      }
-    }
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success' | 'medium',
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
+          : 'No pudimos cargar la lista de regalos.',
+      onReloadError: (message) => this.notice.show(message, 'danger'),
     });
-    await toast.present();
   }
 }

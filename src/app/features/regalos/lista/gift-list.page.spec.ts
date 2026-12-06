@@ -174,7 +174,9 @@ describe('GiftListPage', () => {
       create: vi.fn(),
     };
     mockToastCtrl = {
-      create: vi.fn(),
+      create: vi.fn().mockResolvedValue({
+        present: vi.fn().mockResolvedValue(undefined),
+      }),
     };
 
     await TestBed.configureTestingModule({
@@ -671,5 +673,168 @@ describe('GiftListPage', () => {
     const segment = fixture.debugElement.query(By.directive(ScrollHintDirective));
 
     expect(segment.nativeElement.tagName).toBe('ION-SEGMENT');
+  });
+
+  describe('carga ordenada, errores y borrados de Realtime', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('C7: dos cargas (entrada y Realtime) en orden inverso dejan los datos de la más nueva', async () => {
+      const oldList: GiftWithReservations[] = [
+        createUniqueGift(1),
+        createUniqueGift(2),
+        createUniqueGift(3),
+      ];
+      const newList: GiftWithReservations[] = [
+        { ...createUniqueGift(1), name: 'Regalo nuevo 1' },
+        { ...createUniqueGift(2), name: 'Regalo nuevo 2' },
+        { ...createUniqueGift(3), name: 'Regalo nuevo 3' },
+      ];
+
+      const firstLoad = createDeferred<GiftWithReservations[]>();
+      const secondLoad = createDeferred<GiftWithReservations[]>();
+      mockGiftsRepo.list
+        .mockReturnValueOnce(firstLoad.promise)
+        .mockReturnValueOnce(secondLoad.promise);
+
+      const enterPromise = component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+
+      secondLoad.resolve(newList);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      firstLoad.resolve(oldList);
+      await enterPromise;
+      await fixture.whenStable();
+
+      expect(component.gifts().map((g) => g.name)).toEqual([
+        'Regalo nuevo 1',
+        'Regalo nuevo 2',
+        'Regalo nuevo 3',
+      ]);
+      expect(component.gifts()[1].name).toBe('Regalo nuevo 2');
+      expect(component.gifts()[2].name).toBe('Regalo nuevo 3');
+      expect(component.loading()).toBe(false);
+      expect(component.error()).toBeNull();
+    });
+
+    it('C3: primera carga fallida muestra error a pantalla completa y recarga fallida conserva datos y muestra aviso', async () => {
+      mockGiftsRepo.list.mockRejectedValueOnce(new Error('Sin conexión al servidor'));
+      await component.ionViewWillEnter();
+      fixture.detectChanges();
+
+      expect(component.error()).toBe('Sin conexión al servidor');
+      expect(fixture.nativeElement.textContent).toContain('Sin conexión al servidor');
+      expect(mockToastCtrl.create).not.toHaveBeenCalled();
+
+      const loadedGifts = [createUniqueGift(1), createUniqueGift(2), createUniqueGift(3)];
+      mockGiftsRepo.list.mockResolvedValueOnce(loadedGifts);
+      component.retryLoad();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.gifts()).toHaveLength(3);
+
+      mockGiftsRepo.list.mockRejectedValueOnce(new Error('Error temporal'));
+      const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+      realtimeCallback();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.gifts()[1].id).toBe('gift-uniq-2');
+      expect(component.gifts()[2].id).toBe('gift-uniq-3');
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'Error temporal',
+        color: 'danger',
+        duration: 3000,
+        position: 'bottom',
+      });
+    });
+
+    it('C3: fallo de EventContextService.load al recargar (deja event y role en null) conserva datos y avisa', async () => {
+      const loadedGifts = [createUniqueGift(1), createUniqueGift(2), createUniqueGift(3)];
+      mockGiftsRepo.list.mockResolvedValueOnce(loadedGifts);
+      await component.ionViewWillEnter();
+      expect(component.gifts()).toHaveLength(3);
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.isOwner.set(false);
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      await component.ionViewWillEnter();
+      fixture.detectChanges();
+
+      expect(component.error()).toBeNull();
+      expect(component.gifts()[1].id).toBe('gift-uniq-2');
+      expect(component.gifts()[2].id).toBe('gift-uniq-3');
+      expect(mockToastCtrl.create).toHaveBeenCalledWith({
+        message: 'No pudimos cargar el evento.',
+        color: 'danger',
+        duration: 3000,
+        position: 'bottom',
+      });
+    });
+
+    it('C10: isRelevantDelete filtra gifts y gift_reservations cargados y devuelve true para otras tablas', async () => {
+      mockGiftsRepo.list.mockResolvedValueOnce([mockRepeatable, mockFree, mockUnique]);
+      await component.ionViewWillEnter();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      expect(watchOptions?.isRelevantDelete).toBeTypeOf('function');
+
+      const isRelevant = watchOptions.isRelevantDelete!;
+      expect(isRelevant('gifts', mockFree.id)).toBe(true);
+      expect(isRelevant('gifts', mockUnique.id)).toBe(true);
+      expect(isRelevant('gifts', 'gift-ajeno')).toBe(false);
+
+      expect(isRelevant('gift_reservations', 'res-2')).toBe(true);
+      expect(isRelevant('gift_reservations', 'res-3')).toBe(true);
+      expect(isRelevant('gift_reservations', 'res-ajena')).toBe(false);
+
+      expect(isRelevant('tasks', 'task-1')).toBe(true);
+    });
+
+    it('C4: isRelevantDelete devuelve true para gifts y gift_reservations mientras la primera carga está pendiente o falló', async () => {
+      const pendingLoad = createDeferred<GiftWithReservations[]>();
+      mockGiftsRepo.list.mockReturnValueOnce(pendingLoad.promise);
+
+      const enterPromise = component.ionViewWillEnter();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+        isRelevantDelete?: (table: string, id: string) => boolean;
+      };
+      const isRelevant = watchOptions.isRelevantDelete!;
+
+      expect(isRelevant('gifts', 'cualquiera')).toBe(true);
+      expect(isRelevant('gift_reservations', 'cualquiera')).toBe(true);
+
+      pendingLoad.reject(new Error('Sin red'));
+      await enterPromise;
+
+      expect(isRelevant('gifts', 'cualquiera')).toBe(true);
+      expect(isRelevant('gift_reservations', 'cualquiera')).toBe(true);
+    });
   });
 });

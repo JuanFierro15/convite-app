@@ -31,7 +31,6 @@ import {
   IonTitle,
   IonToolbar,
   ModalController,
-  ToastController,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { closeOutline } from 'ionicons/icons';
@@ -39,6 +38,7 @@ import {
   BudgetRepository,
   ExpenseCategoryRow,
   FreeExpense,
+  NoticeService,
   TaskExpenseAction,
   TaskExpenseLink,
   TaskInput,
@@ -88,7 +88,7 @@ export class TaskFormComponent implements OnInit {
   private readonly tasksRepo = inject(TasksRepository);
   private readonly budgetRepo = inject(BudgetRepository);
   private readonly modalCtrl = inject(ModalController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   @Input() eventId = '';
   @Input() task: TaskRow | null = null;
@@ -420,19 +420,9 @@ export class TaskFormComponent implements OnInit {
     } catch (err) {
       const message =
         err instanceof Error && err.message ? err.message : 'Error al guardar la tarea';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger', { duration: 3500 });
     } finally {
       this.saving.set(false);
     }
-  }
-
-  private async showToast(message: string, color: 'danger' | 'success' = 'danger'): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3500,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

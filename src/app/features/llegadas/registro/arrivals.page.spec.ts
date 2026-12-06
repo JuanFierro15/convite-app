@@ -555,6 +555,7 @@ describe('ArrivalsPage', () => {
       ['guests', 'invitations'],
       expect.any(Function),
       expect.anything(),
+      expect.objectContaining({ isRelevantDelete: expect.any(Function) }),
     );
 
     component.ionViewWillLeave();
@@ -936,5 +937,72 @@ describe('ArrivalsPage', () => {
 
     expect(mockCameraPermission.openAppSettings).toHaveBeenCalled();
     expect(mockToastCtrl.create).not.toHaveBeenCalled();
+  });
+
+  it('C10: isRelevantDelete filtra invitations y guests cargados y devuelve true para otras tablas', async () => {
+    const secondInvitation: ArrivalInvitationView = {
+      ...sampleInvitationView,
+      id: 'inv-2',
+      code: 'DEF2345678',
+      group_name: 'Familia Gomez',
+      guests: [
+        { id: 'g-3', full_name: 'Maria Gomez', rsvp: 'accepted', arrivedAt: null, synced: true },
+        { id: 'g-4', full_name: 'Luis Gomez', rsvp: 'pending', arrivedAt: null, synced: true },
+      ],
+    };
+    const lastInvitation: ArrivalInvitationView = {
+      ...sampleInvitationView,
+      id: 'inv-3',
+      code: 'GHI2345678',
+      group_name: 'Familia Diaz',
+      guests: [
+        { id: 'g-5', full_name: 'Sofia Diaz', rsvp: 'accepted', arrivedAt: null, synced: true },
+      ],
+    };
+
+    mockSession.invitations.set([sampleInvitationView, secondInvitation, lastInvitation]);
+    component.ionViewWillEnter();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const watchOptions = mockRealtime.watch.mock.calls[0][4] as {
+      isRelevantDelete?: (table: string, id: string) => boolean;
+    };
+    expect(watchOptions?.isRelevantDelete).toBeTypeOf('function');
+
+    const isRelevant = watchOptions.isRelevantDelete!;
+    expect(isRelevant('invitations', 'inv-2')).toBe(true);
+    expect(isRelevant('invitations', 'inv-3')).toBe(true);
+    expect(isRelevant('invitations', 'inv-ajena')).toBe(false);
+
+    expect(isRelevant('guests', 'g-2')).toBe(true);
+    expect(isRelevant('guests', 'g-5')).toBe(true);
+    expect(isRelevant('guests', 'g-ajeno')).toBe(false);
+
+    expect(isRelevant('tasks', 'task-1')).toBe(true);
+  });
+
+  it('C11: los avisos conservan duración, color y posición esperados', async () => {
+    mockSession.snapshot.set(sampleSnapshot);
+    mockQrScanner.isAvailable.mockReturnValue(true);
+    mockQrScanner.scan.mockResolvedValue({ status: 'scanned', text: 'INVALIDO' });
+
+    await component.onScanQr();
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'Este QR no es de una invitación de Convite.',
+      color: 'danger',
+      duration: 3000,
+      position: 'bottom',
+    });
+
+    mockToastCtrl.create.mockClear();
+    mockCameraPermission.openAppSettings.mockResolvedValue(false);
+    await component.onPermissionOpenSettings();
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'No pudimos abrir los ajustes. Ábrelos desde el celular.',
+      color: 'danger',
+      duration: 3000,
+      position: 'bottom',
+    });
   });
 });
