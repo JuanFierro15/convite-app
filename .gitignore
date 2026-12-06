@@ -85,3 +85,6 @@ Thumbs.db
 .wrangler
 .dev.vars*
 !.dev.vars.example
+
+# Build de la prueba e2e
+/.e2e/

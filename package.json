@@ -12,6 +12,7 @@
     "lint": "ng lint",
     "test:reglas": "node --env-file=.env --test --test-concurrency=1 \"scripts/reglas/*.test.mjs\"",
     "test:funciones": "node --test \"scripts/funciones/*.test.mjs\"",
+    "test:e2e": "ng build --configuration development --output-path .e2e/www && node --test --test-concurrency=1 \"scripts/e2e/*.test.mjs\"",
     "test:mantenimiento": "node --test \"scripts/mantenimiento/*.test.mjs\"",
     "borrar-evento": "node --env-file=.env scripts/mantenimiento/borrar-evento.mjs",
     "deploy:web": "ng build --configuration production,web && wrangler pages deploy www --project-name convite --branch main"
