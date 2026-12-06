@@ -26,7 +26,6 @@ import {
   IonToolbar,
   ModalController,
   RefresherCustomEvent,
-  ToastController,
   ViewWillEnter,
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
@@ -38,10 +37,13 @@ import {
 import {
   BudgetRepository,
   EventContextService,
+  EventRow,
   ExpenseCategoryRow,
   ExpensePaymentRow,
   ExpenseStatus,
   ExpenseWithPayments,
+  NoticeService,
+  ScreenLoad,
   TeamProfileRow,
   TeamProfilesRepository,
   expenseStatus,
@@ -88,21 +90,24 @@ export class ExpenseDetailPage implements ViewWillEnter {
   private readonly router = inject(Router);
   private readonly modalCtrl = inject(ModalController);
   private readonly alertCtrl = inject(AlertController);
-  private readonly toastCtrl = inject(ToastController);
+  private readonly notice = inject(NoticeService);
 
   readonly id = input.required<string>();
   readonly expenseId = input.required<string>();
 
+  private readonly screenLoad = new ScreenLoad();
   readonly expense = signal<ExpenseWithPayments | null>(null);
   readonly categories = signal<ExpenseCategoryRow[]>([]);
   readonly profiles = signal<TeamProfileRow[]>([]);
   readonly canManageProfiles = signal<boolean>(false);
-  readonly loading = signal<boolean>(true);
-  readonly error = signal<string | null>(null);
+  readonly loading = this.screenLoad.loading;
+  readonly error = this.screenLoad.error;
   readonly deletingPaymentId = signal<string | null>(null);
   readonly deletingExpense = signal<boolean>(false);
 
-  private hasLoadedOnce = false;
+  private loadedEventId: string | null = null;
+  private loadedExpenseId: string | null = null;
+  private lastEvent: EventRow | null = null;
 
   readonly paid = computed<number>(() => paidTotal(this.expense()?.payments ?? []));
 
@@ -185,71 +190,97 @@ export class ExpenseDetailPage implements ViewWillEnter {
 
   private async initialize(forceContext: boolean): Promise<void> {
     const eventId = this.id();
+    const expenseId = this.expenseId();
+    if (
+      (this.loadedEventId !== null && this.loadedEventId !== eventId) ||
+      (this.loadedExpenseId !== null && this.loadedExpenseId !== expenseId)
+    ) {
+      this.screenLoad.reset();
+      this.expense.set(null);
+      if (this.loadedEventId !== eventId) {
+        this.lastEvent = null;
+        this.categories.set([]);
+        this.profiles.set([]);
+        this.canManageProfiles.set(false);
+      }
+    }
+    this.loadedEventId = eventId;
+    this.loadedExpenseId = expenseId;
 
-    if (!this.hasLoadedOnce) {
+    if (!this.screenLoad.hasLoadedOnce) {
       this.loading.set(true);
       this.error.set(null);
     }
 
+    let handledByRun = false;
     try {
       await this.eventContext.load(eventId, { force: forceContext });
+      if (this.id() !== eventId || this.expenseId() !== expenseId) {
+        return;
+      }
+
       const contextError = this.eventContext.error();
       if (contextError) {
-        if (!this.hasLoadedOnce) {
+        if (!this.screenLoad.hasLoadedOnce) {
           this.error.set(contextError);
         } else {
-          await this.showToast(contextError, 'danger');
+          await this.notice.show(contextError, 'danger');
         }
         return;
       }
 
+      const currentEvent = this.eventContext.event();
+      if (currentEvent?.id === eventId) {
+        this.lastEvent = currentEvent;
+      }
+
       if (this.eventContext.role() !== 'owner') {
-        await this.showToast('Solo los propietarios pueden ver los gastos.', 'danger');
+        await this.notice.show('Solo los propietarios pueden ver los gastos.', 'danger');
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
         return;
       }
 
-      await this.loadExpenseData(!this.hasLoadedOnce);
+      handledByRun = true;
+      await this.loadExpenseData();
     } finally {
-      this.loading.set(false);
-    }
-  }
-
-  async loadExpenseData(showLoading: boolean): Promise<void> {
-    if (showLoading) {
-      this.loading.set(true);
-      this.error.set(null);
-    }
-
-    try {
-      const event = this.eventContext.event();
-      const teamId = event?.team_id;
-
-      const [expenseData, categoriesData, profilesData, canManageData] = await Promise.all([
-        this.budgetRepo.getExpense(this.expenseId()),
-        this.budgetRepo.listCategories(this.id()),
-        teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
-        teamId ? this.teamProfiles.canManage(this.id()) : Promise.resolve(false),
-      ]);
-
-      this.expense.set(expenseData);
-      this.categories.set(categoriesData);
-      this.profiles.set(profilesData);
-      this.canManageProfiles.set(canManageData);
-      this.hasLoadedOnce = true;
-      this.error.set(null);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'No pudimos cargar el gasto.';
-      if (!this.hasLoadedOnce) {
-        this.error.set(message);
-      } else {
-        await this.showToast(message, 'danger');
-      }
-    } finally {
-      if (showLoading) {
+      // Si la pantalla ya cambió de gasto, el indicador es de la carga nueva.
+      if (
+        !handledByRun &&
+        !this.screenLoad.hasLoadedOnce &&
+        this.id() === eventId &&
+        this.expenseId() === expenseId
+      ) {
         this.loading.set(false);
       }
     }
+  }
+
+  async loadExpenseData(): Promise<void> {
+    const eventId = this.id();
+    const expenseId = this.expenseId();
+    const currentEvent = this.eventContext.event();
+    const resolvedEvent = currentEvent?.id === eventId ? currentEvent : this.lastEvent;
+    const teamId = resolvedEvent?.team_id;
+
+    await this.screenLoad.run({
+      fetch: async () => {
+        const [expense, categories, profiles, canManageProfiles] = await Promise.all([
+          this.budgetRepo.getExpense(expenseId),
+          this.budgetRepo.listCategories(eventId),
+          teamId ? this.teamProfiles.list(teamId) : Promise.resolve([]),
+          teamId ? this.teamProfiles.canManage(eventId) : Promise.resolve(false),
+        ]);
+        return { expense, categories, profiles, canManageProfiles };
+      },
+      apply: ({ expense, categories, profiles, canManageProfiles }) => {
+        this.expense.set(expense);
+        this.categories.set(categories);
+        this.profiles.set(profiles);
+        this.canManageProfiles.set(canManageProfiles);
+      },
+      errorMessage: (err) => (err instanceof Error ? err.message : 'No pudimos cargar el gasto.'),
+      onReloadError: (message) => this.notice.show(message, 'danger'),
+    });
   }
 
   async openEdit(): Promise<void> {
@@ -276,7 +307,7 @@ export class ExpenseDetailPage implements ViewWillEnter {
     await modal.present();
     const { role } = await modal.onWillDismiss();
     if (role === 'saved') {
-      await this.loadExpenseData(false);
+      await this.loadExpenseData();
     }
   }
 
@@ -295,7 +326,7 @@ export class ExpenseDetailPage implements ViewWillEnter {
     });
 
     if (role === 'saved') {
-      await this.loadExpenseData(false);
+      await this.loadExpenseData();
     }
   }
 
@@ -332,10 +363,10 @@ export class ExpenseDetailPage implements ViewWillEnter {
     this.deletingPaymentId.set(paymentId);
     try {
       await this.budgetRepo.removePayment(paymentId);
-      await this.loadExpenseData(false);
+      await this.loadExpenseData();
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos borrar el pago.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.deletingPaymentId.set(null);
     }
@@ -394,7 +425,7 @@ export class ExpenseDetailPage implements ViewWillEnter {
       await this.router.navigate(['/eventos', this.id(), 'presupuesto'], { replaceUrl: true });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'No pudimos borrar el gasto.';
-      await this.showToast(message, 'danger');
+      await this.notice.show(message, 'danger');
     } finally {
       this.deletingExpense.set(false);
     }
@@ -402,18 +433,5 @@ export class ExpenseDetailPage implements ViewWillEnter {
 
   goToBudget(): void {
     void this.router.navigate(['/eventos', this.id(), 'presupuesto'], { replaceUrl: true });
-  }
-
-  private async showToast(
-    message: string,
-    color: 'danger' | 'success' | 'medium',
-  ): Promise<void> {
-    const toast = await this.toastCtrl.create({
-      message,
-      duration: 3000,
-      position: 'bottom',
-      color,
-    });
-    await toast.present();
   }
 }

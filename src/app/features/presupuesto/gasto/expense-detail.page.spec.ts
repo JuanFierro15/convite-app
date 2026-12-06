@@ -340,4 +340,131 @@ describe('ExpenseDetailPage', () => {
       }),
     );
   });
+
+  it('primera carga fallida muestra error a pantalla completa y recarga fallida conserva el gasto y muestra aviso', async () => {
+    mockBudgetRepo.getExpense.mockRejectedValueOnce(new Error('Falla inicial del gasto'));
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(component.error()).toBe('Falla inicial del gasto');
+    const emptyState = fixture.debugElement.query(By.css('app-empty-state'));
+    expect(emptyState).not.toBeNull();
+    expect(emptyState.nativeElement.textContent).toContain('Falla inicial del gasto');
+
+    component.retryLoad();
+    await vi.waitFor(() => expect(component.expense()).toEqual(mockPartialExpense));
+    expect(component.error()).toBeNull();
+
+    mockBudgetRepo.getExpense.mockRejectedValueOnce(new Error('Falla al recargar gasto'));
+    await component.ionViewWillEnter();
+
+    expect(component.error()).toBeNull();
+    expect(component.expense()).toEqual(mockPartialExpense);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Falla al recargar gasto',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
+
+  it('al cambiar de gasto, una carga del gasto anterior que responde tarde no pisa el gasto nuevo', async () => {
+    let resolveFirst!: (value: ExpenseWithPayments | null) => void;
+    let resolveSecond!: (value: ExpenseWithPayments | null) => void;
+
+    mockBudgetRepo.getExpense
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments | null>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments | null>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+    const enterFirst = component.ionViewWillEnter();
+    await Promise.resolve();
+
+    fixture.componentRef.setInput('expenseId', 'exp-2');
+    const enterSecond = component.ionViewWillEnter();
+    await Promise.resolve();
+
+    resolveSecond(mockPaidExpense);
+    await enterSecond;
+
+    resolveFirst(mockPartialExpense);
+    await enterFirst;
+
+    expect(component.expense()).toEqual(mockPaidExpense);
+    expect(component.expense()?.id).toBe('exp-2');
+    expect(component.error()).toBeNull();
+  });
+
+  it('si dos recargas del mismo gasto responden en orden inverso conserva la más nueva', async () => {
+    await component.ionViewWillEnter();
+
+    let resolveFirst!: (value: ExpenseWithPayments | null) => void;
+    let resolveSecond!: (value: ExpenseWithPayments | null) => void;
+    mockBudgetRepo.getExpense
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments | null>((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<ExpenseWithPayments | null>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      );
+
+    const updatedExpense: ExpenseWithPayments = {
+      ...mockPartialExpense,
+      description: 'Bebidas actualizadas',
+      amount_cop: 250000,
+    };
+
+    const firstReload = component.ionViewWillEnter();
+    await Promise.resolve();
+    const secondReload = component.handleRefresh({
+      target: { complete: vi.fn() },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    resolveSecond(updatedExpense);
+    await secondReload;
+
+    resolveFirst(mockPartialExpense);
+    await firstReload;
+
+    expect(component.expense()).toEqual(updatedExpense);
+  });
+
+  it('si EventContextService.load falla al recargar conserva el gasto y muestra aviso', async () => {
+    await component.ionViewWillEnter();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Error de contexto en gasto');
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(component.error()).toBeNull();
+    expect(component.expense()).toEqual(mockPartialExpense);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Error de contexto en gasto',
+        color: 'danger',
+        duration: 3000,
+      }),
+    );
+  });
 });
