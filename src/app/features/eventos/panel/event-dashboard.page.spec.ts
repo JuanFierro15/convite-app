@@ -1257,4 +1257,191 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       }
     });
   });
+
+  describe('panel atado al evento de su id', () => {
+    const eventB: EventRow = {
+      ...mockEvent,
+      id: 'event-999',
+      name: 'Evento Ejemplo B',
+      rsvp_deadline: '2026-11-15T23:59:59-05:00',
+    };
+    const batchOfA: InvitationBatchRow = {
+      id: 'batch-a',
+      event_id: 'event-123',
+      name: 'Tanda de A',
+      rsvp_deadline: '2026-11-20T23:59:59-05:00',
+      created_at: '2026-10-02T00:00:00-05:00',
+    };
+
+    beforeEach(() => {
+      fixture.componentRef.setInput('id', 'event-999');
+    });
+
+    it('con el contexto en otro evento y sin carga buena, event es null, isOwner es false y no usa las tandas de A', () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+      mockEventContext.batches.set([batchOfA]);
+
+      expect(component.event()).toBeNull();
+      expect(component.isOwner()).toBe(false);
+      expect(component.deadlineDateText()).toBe('');
+    });
+
+    it('con una carga buena de B y después el contexto en A, conserva el evento, el rol y las tandas de B', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(false);
+      mockEventContext.batches.set([]);
+      await component.retryLoad();
+
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+      mockEventContext.batches.set([batchOfA]);
+
+      expect(component.event()?.id).toBe('event-999');
+      expect(component.isOwner()).toBe(false);
+      expect(component.deadlineDateText()).toBe('15 de noviembre');
+    });
+
+    it('cuando el contexto vuelve a B, usa de nuevo sus valores', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(false);
+      await component.retryLoad();
+
+      mockEventContext.event.set(mockEvent);
+      expect(component.event()?.id).toBe('event-999');
+
+      mockEventContext.event.set({ ...eventB, name: 'Evento Ejemplo B renombrado' });
+      mockEventContext.isOwner.set(true);
+      expect(component.event()?.name).toBe('Evento Ejemplo B renombrado');
+      expect(component.isOwner()).toBe(true);
+    });
+
+    it('en loadDashboard, si el contexto quedó en A, no pide el presupuesto con el rol de A', async () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(true);
+
+      await component.retryLoad();
+
+      expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
+      expect(mockBudgetRepo.committedTotal).not.toHaveBeenCalled();
+      expect(mockTasksRepo.list).toHaveBeenCalledWith('event-999');
+    });
+
+    it('en loadDashboard, si el contexto quedó en A, el presupuesto se pide según el rol de B', async () => {
+      mockEventContext.event.set(eventB);
+      mockEventContext.isOwner.set(true);
+      await component.retryLoad();
+      mockBudgetRepo.getBudget.mockClear();
+      mockBudgetRepo.committedTotal.mockClear();
+
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.isOwner.set(false);
+      await component.retryLoad();
+
+      expect(mockBudgetRepo.getBudget).toHaveBeenCalledTimes(1);
+      expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-999');
+      expect(mockBudgetRepo.committedTotal).toHaveBeenCalledWith('event-999');
+    });
+  });
+
+  describe('resúmenes que sobreviven a una recarga fallida', () => {
+    const goodPhotos = [makeMockPhoto('p1'), makeMockPhoto('p2')];
+
+    async function loadGoodOnce(): Promise<void> {
+      mockTasksRepo.list.mockResolvedValue([makeMockTask({ id: 't1', due_date: '2099-12-01' })]);
+      mockBudgetRepo.getBudget.mockResolvedValue(5_000_000);
+      mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
+      mockPhotosRepo.list.mockResolvedValue(goodPhotos);
+      await component.retryLoad();
+      await fixture.whenStable();
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(2);
+    }
+
+    it('si en la recarga fallan tareas, presupuesto y fotos, se conservan los tres resúmenes', async () => {
+      await loadGoodOnce();
+      const thumbnailsBefore = component.thumbnailUrls();
+      expect(Object.keys(thumbnailsBefore)).toEqual([
+        'event-123/p1_thumb.jpg',
+        'event-123/p2_thumb.jpg',
+      ]);
+
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p1', 'p2']);
+      expect(component.thumbnailUrls()).toEqual(thumbnailsBefore);
+      expect(mockNotice.show).not.toHaveBeenCalled();
+    });
+
+    it('en la primera carga con las tres consultas fallando, quedan null o vacíos', async () => {
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+
+      await component.retryLoad();
+
+      expect(component.tasks()).toBeNull();
+      expect(component.budgetSummaryText()).toBeNull();
+      expect(component.photoCount()).toBeNull();
+      expect(component.recentPhotos()).toEqual([]);
+      expect(component.thumbnailUrls()).toEqual({});
+    });
+
+    it('si en la recarga solo fallan las tareas, presupuesto y fotos sí se actualizan', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      mockBudgetRepo.getBudget.mockResolvedValue(6_000_000);
+      mockBudgetRepo.committedTotal.mockResolvedValue(100);
+      mockPhotosRepo.list.mockResolvedValue([makeMockPhoto('p7'), makeMockPhoto('p8'), makeMockPhoto('p9')]);
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(`Van ${formatCop(100)} de ${formatCop(6_000_000)}`);
+      expect(component.photoCount()).toBe(3);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p7', 'p8', 'p9']);
+    });
+
+    it('si en la recarga solo fallan las fotos, tareas y presupuesto sí se actualizan', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockResolvedValue([]);
+      mockBudgetRepo.getBudget.mockResolvedValue(null);
+      mockBudgetRepo.committedTotal.mockResolvedValue(900_000);
+      mockPhotosRepo.list.mockRejectedValue(new Error('Sin conexión'));
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('Sin tareas');
+      expect(component.budgetSummaryText()).toBe(`Van ${formatCop(900_000)} en gastos`);
+      expect(component.photoCount()).toBe(2);
+      expect(component.recentPhotos().map((photo) => photo.id)).toEqual(['p1', 'p2']);
+    });
+
+    it('si en la recarga solo falla el presupuesto, tareas y fotos sí se actualizan y el presupuesto se conserva', async () => {
+      await loadGoodOnce();
+
+      mockTasksRepo.list.mockResolvedValue([]);
+      mockBudgetRepo.getBudget.mockRejectedValue(new Error('Sin conexión'));
+      mockPhotosRepo.list.mockResolvedValue([]);
+      await component.retryLoad();
+
+      expect(component.tasksSummaryText()).toBe('Sin tareas');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(0);
+      expect(component.recentPhotos()).toEqual([]);
+    });
+  });
 });

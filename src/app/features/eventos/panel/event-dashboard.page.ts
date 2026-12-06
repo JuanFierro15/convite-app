@@ -142,33 +142,33 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
   private readonly lastGoodIsOwner = signal<boolean | null>(null);
   private readonly lastGoodBatches = signal<InvitationBatchRow[] | null>(null);
 
+  // Los datos del contexto solo valen si son del evento de esta pantalla.
+  private readonly contextMatches = computed<boolean>(
+    () => this.eventContext.event()?.id === this.id(),
+  );
+  private readonly lastGoodMatches = computed<boolean>(
+    () => this.lastGoodEvent()?.id === this.id(),
+  );
+
   readonly event = computed<EventRow | null>(() => {
-    const current = this.eventContext.event();
-    if (current) {
-      return current;
+    if (this.contextMatches()) {
+      return this.eventContext.event();
     }
-    const cached = this.lastGoodEvent();
-    return cached?.id === this.id() ? cached : null;
+    return this.lastGoodMatches() ? this.lastGoodEvent() : null;
   });
 
   readonly isOwner = computed<boolean>(() => {
-    if (this.eventContext.event() !== null) {
+    if (this.contextMatches()) {
       return this.eventContext.isOwner();
     }
-    if (this.lastGoodEvent()?.id === this.id()) {
-      return this.lastGoodIsOwner() ?? this.eventContext.isOwner();
-    }
-    return this.eventContext.isOwner();
+    return this.lastGoodMatches() ? (this.lastGoodIsOwner() ?? false) : false;
   });
 
   private readonly batches = computed<InvitationBatchRow[]>(() => {
-    if (this.eventContext.event() !== null) {
+    if (this.contextMatches()) {
       return this.eventContext.batches();
     }
-    if (this.lastGoodEvent()?.id === this.id()) {
-      return this.lastGoodBatches() ?? this.eventContext.batches();
-    }
-    return this.eventContext.batches();
+    return this.lastGoodMatches() ? (this.lastGoodBatches() ?? []) : [];
   });
 
   readonly error = computed<string | null>(() =>
@@ -435,7 +435,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
         const loadedEvent = this.eventContext.event();
         const loadedIsOwner = this.eventContext.isOwner();
         const loadedBatches = this.eventContext.batches();
-        const owner = loadedEvent ? loadedIsOwner : this.isOwner();
+        const owner = loadedEvent?.id === eventId ? loadedIsOwner : this.isOwner();
         const [tasks, budget, photos] = await Promise.all([
           this.tasksRepo.list(eventId).catch(() => null),
           owner
@@ -494,8 +494,11 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
             reason instanceof Error ? reason.message : 'No pudimos cargar el resumen del evento.';
           void this.notice.show(message, 'danger');
         }
-        this.tasks.set(tasks);
-        if (budget !== undefined) {
+        // Con una carga buena del mismo evento, una consulta secundaria que falla no borra lo que ya se mostraba.
+        if (tasks !== null || !hadGoodEvent) {
+          this.tasks.set(tasks);
+        }
+        if (budget !== undefined && (budget !== null || !hadGoodEvent)) {
           this.budgetSummaryText.set(budget);
         }
         if (photos) {
@@ -503,7 +506,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
           const recent = photos.slice(0, 3);
           this.recentPhotos.set(recent);
           this.loadThumbnails(recent);
-        } else {
+        } else if (!hadGoodEvent) {
           this.photoCount.set(null);
           this.recentPhotos.set([]);
           this.thumbnailUrls.set({});

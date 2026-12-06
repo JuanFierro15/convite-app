@@ -44,6 +44,8 @@ export class ArrivalSyncService {
   private isRunning = false;
   private rerunSyncAll = false;
   private readonly requestedEventIds = new Set<string>();
+  // Por evento: sube al empezar cada descarga y al aplicar resultados de registro; una descarga cuyo valor cambió trae datos viejos.
+  private readonly downloadGeneration = new Map<string, number>();
 
   private started = false;
   private unsubscribeReconnect: (() => void) | null = null;
@@ -151,12 +153,15 @@ export class ArrivalSyncService {
       throw new Error('No hay sesión activa.');
     }
 
+    const generation = this.bumpGeneration(eventId);
     const snapshot = await this.repository.download(eventId, userId);
-    await this.store.mutate(eventId, () => ({
-      snapshot,
-      result: undefined,
-    }));
-    this.notifyChanges(eventId);
+    if (this.downloadGeneration.get(eventId) === generation) {
+      await this.store.mutate(eventId, () => ({
+        snapshot,
+        result: undefined,
+      }));
+      this.notifyChanges(eventId);
+    }
     return snapshot;
   }
 
@@ -237,6 +242,7 @@ export class ArrivalSyncService {
 
       hadChanges = true;
 
+      this.bumpGeneration(eventId);
       const newNotices = await this.store.mutate(eventId, (state) => {
         const applied = applyRecordResults(
           state.snapshot,
@@ -261,17 +267,26 @@ export class ArrivalSyncService {
 
     if (hadChanges && this.network.online() && this.auth.session()) {
       try {
+        const generation = this.bumpGeneration(eventId);
         const freshSnapshot = await this.repository.download(eventId, currentUserId);
-        await this.store.mutate(eventId, () => ({
-          snapshot: freshSnapshot,
-          result: undefined,
-        }));
-        this.notifyChanges(eventId);
+        if (this.downloadGeneration.get(eventId) === generation) {
+          await this.store.mutate(eventId, () => ({
+            snapshot: freshSnapshot,
+            result: undefined,
+          }));
+          this.notifyChanges(eventId);
+        }
       } catch (error: unknown) {
         const msg = error instanceof Error ? error.message : String(error);
         this.lastErrorSignal.set(msg);
       }
     }
+  }
+
+  private bumpGeneration(eventId: string): number {
+    const next = (this.downloadGeneration.get(eventId) ?? 0) + 1;
+    this.downloadGeneration.set(eventId, next);
+    return next;
   }
 
   private notifyChanges(eventId: string): void {
