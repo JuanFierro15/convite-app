@@ -999,6 +999,53 @@ describe('BudgetPage', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
+  it('C4: acceso perdido por Realtime tras cambiar el contexto de evento va al panel con aviso y sin consultar el otro team_id', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledWith('evt-1');
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+
+    onRealtimeChange?.();
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalled());
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Solo los propietarios pueden ver el presupuesto.',
+        color: 'danger',
+      }),
+    );
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).not.toHaveBeenCalledWith('evt-2');
+    expect(component.expenses()).toEqual(mockExpenses);
+  });
+
   it('C5: al volver a entrar recarga el evento de la ruta y al cambiar de evento no queda nada del anterior', async () => {
     await component.ionViewWillEnter();
     expect(component.expenses().length).toBe(3);

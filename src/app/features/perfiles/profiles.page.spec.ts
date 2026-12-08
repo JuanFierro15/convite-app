@@ -588,6 +588,40 @@ describe('ProfilesPage', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
+  it('C4: acceso perdido al refrescar tras cambiar el contexto de evento va al panel sin aviso ni consulta del otro team_id', async () => {
+    await component.ionViewWillEnter();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledWith('evt-123');
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-123');
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-123', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.canManage).not.toHaveBeenCalledWith('evt-otro');
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+  });
+
   it('C5: al volver a entrar refresca y al cambiar de evento no queda nada del anterior', async () => {
     await component.ionViewWillEnter();
     expect(component.activeProfiles().length).toBe(2);

@@ -558,6 +558,52 @@ describe('ExpenseDetailPage', () => {
     expect(router.navigate).not.toHaveBeenCalled();
   });
 
+  it('C4: acceso perdido al refrescar tras cambiar el contexto de evento avisa, va al panel y no consulta el otro team_id', async () => {
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledWith('evt-1');
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+
+    // La recarga de initialize deja el contexto en el otro evento; la de routeEvent lo deja sin acceso.
+    mockEventContext.load
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.error.set(null);
+      });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Solo los propietarios pueden ver los gastos.',
+        color: 'danger',
+      }),
+    );
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).not.toHaveBeenCalledWith('evt-2');
+    expect(component.expense()).toEqual(mockPartialExpense);
+  });
+
   it('C5: al volver a entrar recarga el gasto y al cambiar de evento no deja datos del anterior', async () => {
     await component.ionViewWillEnter();
     expect(component.expense()?.id).toBe('exp-1');
