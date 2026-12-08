@@ -541,6 +541,31 @@ describe('ArrivalSessionService', () => {
     it('C5: undo rechaza sin evento abierto con el mensaje exacto', async () => {
       await expect(sessionService.undo('g-1')).rejects.toThrow('No hay evento abierto.');
     });
+
+    it('register con mutate pendiente muestra el registro si se vuelve a abrir el mismo evento', async () => {
+      await sessionService.open('event-1');
+
+      const gate = createDeferred<void>();
+      mockStore.mutate.mockImplementationOnce(async (eventId: string, fn) => {
+        await gate.promise;
+        return storeMutate(eventId, fn);
+      });
+
+      const pendingRegister = sessionService.register('inv-1', ['g-2']);
+
+      await openEventB();
+      await sessionService.open('event-1');
+
+      gate.resolve();
+      const added = await pendingRegister;
+
+      expect(added).toBe(1);
+      expect(sessionService.eventId()).toBe('event-1');
+      expect(sessionService.pending()).toEqual([
+        expect.objectContaining({ guestId: 'g-2', invitationId: 'inv-1' }),
+      ]);
+      expect(pendingGuestIds('event-1')).toEqual(['g-2']);
+    });
   });
 
   describe('C9: ordenamiento de refresh y cambio de evento', () => {
