@@ -265,8 +265,10 @@ export class ArrivalSessionService {
       };
     });
 
-    this.snapshotSignal.set(snapshot);
-    this.pendingSignal.set(pending);
+    if (this.eventIdSignal() === currentId) {
+      this.snapshotSignal.set(snapshot);
+      this.pendingSignal.set(pending);
+    }
 
     void this.sync.syncEvent(currentId);
 
@@ -296,8 +298,10 @@ export class ArrivalSessionService {
         };
       });
 
-      this.pendingSignal.set(updatedPending);
-      this.snapshotSignal.set(updatedSnapshot);
+      if (this.eventIdSignal() === currentId) {
+        this.pendingSignal.set(updatedPending);
+        this.snapshotSignal.set(updatedSnapshot);
+      }
       return;
     }
 
@@ -341,8 +345,10 @@ export class ArrivalSessionService {
       };
     });
 
-    this.snapshotSignal.set(updatedSnapshot);
-    this.pendingSignal.set(updatedPending);
+    if (this.eventIdSignal() === currentId) {
+      this.snapshotSignal.set(updatedSnapshot);
+      this.pendingSignal.set(updatedPending);
+    }
   }
 
   dismissNotices(): void {

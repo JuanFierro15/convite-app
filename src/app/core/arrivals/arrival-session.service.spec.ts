@@ -2,7 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../auth/auth.service';
 import { ConnectionStatusService } from '../supabase/connection-status.service';
-import { ArrivalSnapshot } from './arrival.models';
+import { ArrivalSnapshot, PendingArrival } from './arrival.models';
 import {
   ArrivalSessionService,
   LIST_STALE_AFTER_MS,
@@ -84,28 +84,37 @@ describe('ArrivalSessionService', () => {
     user: ReturnType<typeof signal<{ id: string } | null>>;
     lastKnownUser: ReturnType<typeof vi.fn>;
   };
+  let eventStates: Map<string, { snapshot: ArrivalSnapshot | null; pending: PendingArrival[] }>;
+  let storeMutate: (
+    eventId: string,
+    fn: (state: { snapshot: ArrivalSnapshot | null; pending: PendingArrival[] }) =>
+      | { snapshot?: ArrivalSnapshot | null; pending?: PendingArrival[]; result: unknown }
+      | Promise<{ snapshot?: ArrivalSnapshot | null; pending?: PendingArrival[]; result: unknown }>,
+  ) => Promise<unknown>;
 
   beforeEach(() => {
-    let currentState: { snapshot: ArrivalSnapshot | null; pending: any[] } = {
-      snapshot: testSnapshot,
-      pending: [],
+    eventStates = new Map<string, { snapshot: ArrivalSnapshot | null; pending: PendingArrival[] }>();
+    eventStates.set('event-1', { snapshot: testSnapshot, pending: [] });
+
+    storeMutate = async (eventId, fn) => {
+      const state = eventStates.get(eventId) ?? { snapshot: null, pending: [] };
+      eventStates.set(eventId, state);
+      const outcome = await fn({ snapshot: state.snapshot, pending: [...state.pending] });
+      if (outcome.snapshot !== undefined) {
+        state.snapshot = outcome.snapshot;
+      }
+      if (outcome.pending !== undefined) {
+        state.pending = outcome.pending;
+      }
+      return outcome.result;
     };
 
     mockStore = {
-      read: vi.fn().mockImplementation(async () => ({
-        snapshot: currentState.snapshot,
-        pending: [...currentState.pending],
-      })),
-      mutate: vi.fn().mockImplementation(async (_id, fn) => {
-        const outcome = await fn(currentState);
-        if (outcome.snapshot !== undefined) {
-          currentState.snapshot = outcome.snapshot;
-        }
-        if (outcome.pending !== undefined) {
-          currentState.pending = outcome.pending;
-        }
-        return outcome.result;
+      read: vi.fn().mockImplementation(async (eventId: string) => {
+        const state = eventStates.get(eventId) ?? { snapshot: null, pending: [] };
+        return { snapshot: state.snapshot, pending: [...state.pending] };
       }),
+      mutate: vi.fn().mockImplementation(storeMutate),
     };
 
     mockRepo = {
@@ -335,6 +344,227 @@ describe('ArrivalSessionService', () => {
     it('returns false when date is in the future', () => {
       const future = new Date(fixedNow.getTime() + 10 * 60 * 1000).toISOString();
       expect(isListStale(future, fixedNow)).toBe(false);
+    });
+  });
+
+  describe('C1 a C5: register y undo con cambio de evento', () => {
+    function createDeferred<T>() {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+
+    function snapshotFor(eventId: string, groupNames: string[]): ArrivalSnapshot {
+      return {
+        ...testSnapshot,
+        eventId,
+        event: {
+          ...testSnapshot.event,
+          id: eventId,
+          name: `Evento ${eventId}`,
+        },
+        invitations: groupNames.map((groupName, index) => ({
+          id: `${eventId}-inv-${index + 1}`,
+          code: `B${index + 1}CODE2345`,
+          group_name: groupName,
+          kind: 'group',
+          guests: [
+            {
+              id: `${eventId}-g-${index + 1}`,
+              full_name: `Invitado ${groupName}`,
+              rsvp: 'accepted',
+              sort_order: 1,
+              arrived_at: null,
+              arrived_by: null,
+            },
+          ],
+        })),
+      };
+    }
+
+    function eventB(): ArrivalSnapshot {
+      return snapshotFor('evento-b', ['Familia B Uno', 'Familia B Dos']);
+    }
+
+    function pendingGuestIds(eventId: string): string[] {
+      return (eventStates.get(eventId)?.pending ?? []).map((item) => item.guestId);
+    }
+
+    function storedGuest(eventId: string, guestId: string) {
+      return eventStates
+        .get(eventId)
+        ?.snapshot?.invitations.flatMap((inv) => inv.guests)
+        .find((guest) => guest.id === guestId);
+    }
+
+    async function openEventB(): Promise<ArrivalSnapshot> {
+      const b = eventB();
+      eventStates.set('evento-b', { snapshot: b, pending: [] });
+      mockNetwork.online.set(false);
+      await sessionService.open('evento-b');
+      expect(sessionService.eventId()).toBe('evento-b');
+      return b;
+    }
+
+    it('C1: undo de una llegada sincronizada no pisa los signals del evento nuevo', async () => {
+      await sessionService.open('event-1');
+
+      const gate = createDeferred<void>();
+      mockRepo.undo.mockReturnValueOnce(gate.promise);
+
+      const pendingUndo = sessionService.undo('g-1');
+      expect(mockRepo.undo).toHaveBeenCalledWith('g-1');
+
+      const b = await openEventB();
+
+      gate.resolve();
+      await pendingUndo;
+
+      expect(sessionService.eventId()).toBe('evento-b');
+      expect(sessionService.snapshot()).toEqual(b);
+      expect(sessionService.pending()).toEqual([]);
+      expect(sessionService.invitations().map((inv) => inv.group_name)).toEqual([
+        'Familia B Uno',
+        'Familia B Dos',
+      ]);
+
+      const guest = storedGuest('event-1', 'g-1');
+      expect(guest?.arrived_at).toBeNull();
+      expect(guest?.arrived_by).toBeNull();
+    });
+
+    it('C2: undo de una llegada en cola no pisa los signals del evento nuevo', async () => {
+      await sessionService.open('event-1');
+      await sessionService.register('inv-1', ['g-2']);
+      expect(pendingGuestIds('event-1')).toEqual(['g-2']);
+
+      const gate = createDeferred<void>();
+      mockStore.mutate.mockImplementationOnce(async (eventId: string, fn) => {
+        await gate.promise;
+        return storeMutate(eventId, fn);
+      });
+
+      const pendingUndo = sessionService.undo('g-2');
+      expect(mockRepo.undo).not.toHaveBeenCalled();
+
+      const b = await openEventB();
+
+      gate.resolve();
+      await pendingUndo;
+
+      expect(sessionService.eventId()).toBe('evento-b');
+      expect(sessionService.snapshot()).toEqual(b);
+      expect(sessionService.pending()).toEqual([]);
+      expect(sessionService.invitations().map((inv) => inv.group_name)).toEqual([
+        'Familia B Uno',
+        'Familia B Dos',
+      ]);
+      expect(pendingGuestIds('event-1')).toEqual([]);
+    });
+
+    it('C3: register con mutate pendiente guarda en el evento original y no pisa los signals del nuevo', async () => {
+      await sessionService.open('event-1');
+
+      const gate = createDeferred<void>();
+      mockStore.mutate.mockImplementationOnce(async (eventId: string, fn) => {
+        await gate.promise;
+        return storeMutate(eventId, fn);
+      });
+
+      const pendingRegister = sessionService.register('inv-1', ['g-2']);
+
+      const b = await openEventB();
+
+      gate.resolve();
+      const added = await pendingRegister;
+
+      expect(added).toBe(1);
+      expect(sessionService.eventId()).toBe('evento-b');
+      expect(sessionService.snapshot()).toEqual(b);
+      expect(sessionService.pending()).toEqual([]);
+      expect(pendingGuestIds('event-1')).toEqual(['g-2']);
+      expect(mockSync.syncEvent).toHaveBeenCalledWith('event-1');
+      expect(mockSync.syncEvent).not.toHaveBeenCalledWith('evento-b');
+    });
+
+    it('C4: register con lastKnownUser pendiente guarda en la cola del evento original y no pisa los signals del nuevo', async () => {
+      await sessionService.open('event-1');
+      mockAuth.user.set(null);
+
+      const gate = createDeferred<{ id: string }>();
+      mockAuth.lastKnownUser.mockReturnValueOnce(gate.promise);
+
+      const pendingRegister = sessionService.register('inv-1', ['g-2']);
+
+      const b = await openEventB();
+
+      gate.resolve({ id: 'user-1' });
+      const added = await pendingRegister;
+
+      expect(added).toBe(1);
+      expect(sessionService.eventId()).toBe('evento-b');
+      expect(sessionService.snapshot()).toEqual(b);
+      expect(sessionService.pending()).toEqual([]);
+      expect(sessionService.invitations().map((inv) => inv.group_name)).toEqual([
+        'Familia B Uno',
+        'Familia B Dos',
+      ]);
+      expect(pendingGuestIds('event-1')).toEqual(['g-2']);
+    });
+
+    it('C5: sin cambiar de evento, register y undo actualizan snapshot y pending como hoy', async () => {
+      await sessionService.open('event-1');
+
+      await sessionService.register('inv-1', ['g-2']);
+      expect(sessionService.pending().map((item) => item.guestId)).toEqual(['g-2']);
+      expect(sessionService.invitations()[0].queuedCount).toBe(1);
+
+      await sessionService.undo('g-2');
+      expect(sessionService.pending()).toEqual([]);
+
+      await sessionService.undo('g-1');
+      const guest = sessionService.snapshot()?.invitations[0].guests[0];
+      expect(guest?.id).toBe('g-1');
+      expect(guest?.arrived_at).toBeNull();
+      expect(guest?.arrived_by).toBeNull();
+      expect(sessionService.pending()).toEqual([]);
+    });
+
+    it('C5: register rechaza sin evento abierto con el mensaje exacto', async () => {
+      await expect(sessionService.register('inv-1', ['g-2'])).rejects.toThrow(
+        'No hay evento abierto.',
+      );
+    });
+
+    it('C5: undo rechaza sin evento abierto con el mensaje exacto', async () => {
+      await expect(sessionService.undo('g-1')).rejects.toThrow('No hay evento abierto.');
+    });
+
+    it('register con mutate pendiente muestra el registro si se vuelve a abrir el mismo evento', async () => {
+      await sessionService.open('event-1');
+
+      const gate = createDeferred<void>();
+      mockStore.mutate.mockImplementationOnce(async (eventId: string, fn) => {
+        await gate.promise;
+        return storeMutate(eventId, fn);
+      });
+
+      const pendingRegister = sessionService.register('inv-1', ['g-2']);
+
+      await openEventB();
+      await sessionService.open('event-1');
+
+      gate.resolve();
+      const added = await pendingRegister;
+
+      expect(added).toBe(1);
+      expect(sessionService.eventId()).toBe('event-1');
+      expect(sessionService.pending()).toEqual([
+        expect.objectContaining({ guestId: 'g-2', invitationId: 'inv-1' }),
+      ]);
+      expect(pendingGuestIds('event-1')).toEqual(['g-2']);
     });
   });
 
