@@ -309,6 +309,22 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       return;
     }
 
+    if (this.currentEvent() === null) {
+      if (this.eventContext.role() === null && this.eventContext.error() === null) {
+        await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
+        return;
+      }
+
+      const message = 'No pudimos cargar las tareas.';
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.screenLoad.error.set(message);
+        this.screenLoad.loading.set(false);
+      } else {
+        await this.notice.show(message, 'danger', { duration: 3500 });
+      }
+      return;
+    }
+
     await this.loadData();
   }
 
@@ -558,7 +574,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
       canManageProfiles: this.canManage(),
     });
     if (result === 'saved') {
-      await this.loadData();
+      await this.reloadOrInitialize();
     }
   }
 
@@ -592,7 +608,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
     const { role } = await modal.onWillDismiss();
 
     if (role === 'saved') {
-      await this.loadData();
+      await this.reloadOrInitialize();
     } else if (role === 'delete' && task) {
       await this.confirmAndDeleteTask(task);
     }
@@ -674,7 +690,7 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
   private async executeDelete(taskId: string, deleteExpense: boolean): Promise<void> {
     try {
       await this.tasksRepo.remove(taskId, deleteExpense);
-      await this.loadData();
+      await this.reloadOrInitialize();
     } catch (err) {
       const message =
         err instanceof Error && err.message ? err.message : 'Error al borrar la tarea';

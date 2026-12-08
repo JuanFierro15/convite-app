@@ -530,6 +530,121 @@ describe('ExpenseDetailPage', () => {
     );
   });
 
+  it('R1: con carga buena, si falla la recarga del evento de la ruta conserva el gasto y avisa una sola vez', async () => {
+    await component.ionViewWillEnter();
+    expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(1);
+
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    // La recarga de initialize deja el contexto en el otro evento; la de routeEvent falla.
+    mockEventContext.load
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.error.set('Sin red al recargar el gasto');
+      });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+    fixture.detectChanges();
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(1);
+    expect(mockBudgetRepo.listCategories).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Sin red al recargar el gasto',
+        color: 'danger',
+      }),
+    );
+    expect(component.expense()).toEqual(mockPartialExpense);
+    expect(component.categories()).toEqual(mockCategories);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('R2: sin carga buena, si routeEvent falla con el contexto en otro evento muestra el error a pantalla completa sin aviso', async () => {
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.error.set('Sin red al cargar el gasto');
+      });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+    expect(component.error()).toBe('Sin red al cargar el gasto');
+    expect(component.loading()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Sin red al cargar el gasto');
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockBudgetRepo.getExpense).not.toHaveBeenCalled();
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('R3: si expenseId cambia mientras routeEvent espera la carga, no consulta ni aplica el gasto anterior', async () => {
+    await component.ionViewWillEnter();
+    expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(1);
+    expect(component.expense()?.id).toBe('exp-1');
+
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+
+    let finishLoad!: () => void;
+    mockEventContext.load.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLoad = () => {
+            mockEventContext.event.set(routeEvent);
+            resolve();
+          };
+        }),
+    );
+
+    const pendingLoad = component.loadExpenseData();
+    await vi.waitFor(() => expect(mockEventContext.load).toHaveBeenCalledTimes(2));
+
+    fixture.componentRef.setInput('expenseId', 'exp-2');
+    finishLoad();
+    await pendingLoad;
+
+    expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(1);
+    expect(mockBudgetRepo.getExpense).not.toHaveBeenCalledWith('exp-2');
+    expect(component.expense()?.id).toBe('exp-1');
+    expect(component.categories()).toEqual(mockCategories);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+  });
+
   it('C4: si tras recargar el contexto sigue en otro evento sin error, conserva el gasto y avisa una sola vez', async () => {
     await component.ionViewWillEnter();
     expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);

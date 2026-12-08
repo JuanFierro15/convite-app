@@ -1,7 +1,7 @@
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { AlertController, ModalController, ToastController } from '@ionic/angular';
 import {
   BudgetRepository,
@@ -22,6 +22,7 @@ import { TasksPage } from './tasks.page';
 describe('TasksPage', () => {
   let fixture: ComponentFixture<TasksPage>;
   let component: TasksPage;
+  let router: Router;
 
   let mockEventContext: {
     event: ReturnType<typeof signal<EventRow | null>>;
@@ -217,6 +218,9 @@ describe('TasksPage', () => {
         { provide: ToastController, useValue: mockToastCtrl },
       ],
     }).compileComponents();
+
+    router = TestBed.inject(Router);
+    vi.spyOn(router, 'navigate').mockResolvedValue(true);
 
     fixture = TestBed.createComponent(TasksPage);
     component = fixture.componentInstance;
@@ -520,6 +524,113 @@ describe('TasksPage', () => {
     expect(component.isOwner()).toBe(true);
     expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
     expect(component.profiles()).toEqual(mockProfiles);
+  });
+
+  it('T1: con carga buena previa y el contexto en otro evento, initialize conserva los datos y avisa una sola vez', async () => {
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    // La carga termina sin error, pero el contexto se queda en el otro evento.
+    mockEventContext.load.mockImplementationOnce(async () => undefined);
+
+    component.ionViewWillEnter();
+    await vi.waitFor(() => expect(mockToastCtrl.create).toHaveBeenCalledTimes(1));
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1', { force: false });
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.tasks()).toEqual(mockTasks);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.links()).toEqual(mockLinks);
+    expect(component.canManage()).toBe(true);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith({
+      message: 'No pudimos cargar las tareas.',
+      color: 'danger',
+      duration: 3500,
+      position: 'bottom',
+    });
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('T1: sin carga buena previa y el contexto en otro evento, initialize muestra el error a pantalla completa', async () => {
+    mockEventContext.event.set({
+      ...mockEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => undefined);
+
+    component.ionViewWillEnter();
+    await vi.waitFor(() => expect(component.error()).toBe('No pudimos cargar las tareas.'));
+    fixture.detectChanges();
+
+    expect(component.loading()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('No pudimos cargar las tareas.');
+    expect(mockTasksRepo.list).not.toHaveBeenCalled();
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalled();
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+  });
+
+  it('T2: sin evento, sin rol y sin error, initialize va al panel sin avisar ni consultar', async () => {
+    mockEventContext.event.set(null);
+    mockEventContext.role.set(null);
+    mockEventContext.isOwner.set(false);
+    mockEventContext.load.mockImplementationOnce(async () => undefined);
+
+    component.ionViewWillEnter();
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalledTimes(1));
+
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockTasksRepo.list).not.toHaveBeenCalled();
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalled();
+    expect(component.error()).toBeNull();
+  });
+
+  it('T3: con el contexto en otro evento, guardar en el modal vuelve a cargar el evento de la ruta y conserva los perfiles', async () => {
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+    const task = component.tasks()[0];
+
+    mockEventContext.event.set({
+      ...mockEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(mockEvent);
+      mockEventContext.role.set('owner');
+    });
+    mockModalCtrl.create.mockResolvedValue({
+      present: vi.fn().mockResolvedValue(undefined),
+      onWillDismiss: vi.fn().mockResolvedValue({ role: 'saved' }),
+    });
+
+    await component.openTaskModal(task);
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1', { force: false });
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+    expect(mockEventContext.load.mock.invocationCallOrder[1]).toBeLessThan(
+      mockTasksRepo.list.mock.invocationCallOrder[1],
+    );
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.currentEvent()?.id).toBe('evt-1');
+    expect(component.isOwner()).toBe(true);
   });
 
   it('C5: al volver a entrar recarga y al cambiar de evento no deja datos del anterior', async () => {

@@ -562,6 +562,72 @@ describe('ProfilesPage', () => {
     expect(component.error()).toBe('Sin red al entrar');
   });
 
+  it('R1: con carga buena, si falla la recarga del evento de la ruta conserva los perfiles y avisa una sola vez', async () => {
+    await component.ionViewWillEnter();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al recargar los perfiles');
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+    fixture.detectChanges();
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-123');
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Sin red al recargar los perfiles',
+        color: 'danger',
+      }),
+    );
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.teamId()).toBe('team-1');
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('R2: sin carga buena, si routeEvent falla con el contexto en otro evento muestra el error a pantalla completa sin aviso', async () => {
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.error.set('Sin red al cargar los perfiles');
+      });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+    expect(component.error()).toBe('Sin red al cargar los perfiles');
+    expect(component.loading()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Sin red al cargar los perfiles');
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
   it('C4: si tras recargar el contexto sigue en otro evento sin error, conserva los perfiles y avisa una sola vez', async () => {
     await component.ionViewWillEnter();
     expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
