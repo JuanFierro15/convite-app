@@ -626,7 +626,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
     });
 
-    it('C10: una recarga forzada fallida por la vista conserva el panel y avisa una sola vez', async () => {
+    it('C5: una recarga forzada fallida por la vista conserva el panel y avisa una sola vez', async () => {
       component.ionViewWillEnter();
       await settle();
       expect(component.counts()).toEqual(mockAttendance.rsvp);
@@ -645,7 +645,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
     });
 
-    it('C10: una primera carga fallida sin evento en el contexto muestra la pantalla de error, sin aviso', async () => {
+    it('C5: una primera carga fallida sin evento en el contexto muestra la pantalla de error, sin aviso', async () => {
       mockEventContext.event.set(null);
       mockEventContext.isOwner.set(false);
       mockEventContext.load.mockImplementationOnce(async () => {
@@ -661,7 +661,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       );
     });
 
-    it('C10: si el contexto ya traía el evento, la primera carga fallida del panel lo muestra y avisa una sola vez', async () => {
+    it('C5: si el contexto ya traía el evento, la primera carga fallida del panel lo muestra y avisa una sola vez', async () => {
       // El contexto puede traer el evento de una visita anterior, aunque esta instancia del
       // panel todavía no haya hecho una carga buena.
       mockEventContext.load.mockImplementationOnce(async () => {
@@ -1343,7 +1343,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(component.deadlineDateText()).toBe('');
     });
 
-    it('con una carga buena de B y después el contexto en A, conserva el evento, el rol y las tandas de B', async () => {
+    it('con una carga buena de B y después el contexto en A, el panel de B deja de mostrar el evento, el rol y las tandas', async () => {
       mockEventContext.event.set(eventB);
       mockEventContext.isOwner.set(false);
       mockEventContext.batches.set([]);
@@ -1353,9 +1353,9 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       mockEventContext.isOwner.set(true);
       mockEventContext.batches.set([batchOfA]);
 
-      expect(component.event()?.id).toBe('event-999');
+      expect(component.event()).toBeNull();
       expect(component.isOwner()).toBe(false);
-      expect(component.deadlineDateText()).toBe('15 de noviembre');
+      expect(component.deadlineDateText()).toBe('');
     });
 
     it('cuando el contexto vuelve a B, usa de nuevo sus valores', async () => {
@@ -1364,7 +1364,7 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       await component.retryLoad();
 
       mockEventContext.event.set(mockEvent);
-      expect(component.event()?.id).toBe('event-999');
+      expect(component.event()).toBeNull();
 
       mockEventContext.event.set({ ...eventB, name: 'Evento Ejemplo B renombrado' });
       mockEventContext.isOwner.set(true);
@@ -1383,17 +1383,21 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       expect(mockTasksRepo.list).toHaveBeenCalledWith('event-999');
     });
 
-    it('en loadDashboard, si el contexto quedó en A, el presupuesto se pide según el rol de B', async () => {
+    it('si la recarga de B falla, el contexto conserva B y su rol, y el presupuesto se pide con ese rol', async () => {
       mockEventContext.event.set(eventB);
       mockEventContext.isOwner.set(true);
       await component.retryLoad();
       mockBudgetRepo.getBudget.mockClear();
       mockBudgetRepo.committedTotal.mockClear();
 
-      mockEventContext.event.set(mockEvent);
-      mockEventContext.isOwner.set(false);
+      // Contrato: una recarga fallida del mismo evento conserva el evento y el rol.
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
       await component.retryLoad();
 
+      expect(component.event()?.id).toBe('event-999');
+      expect(component.isOwner()).toBe(true);
       expect(mockBudgetRepo.getBudget).toHaveBeenCalledTimes(1);
       expect(mockBudgetRepo.getBudget).toHaveBeenCalledWith('event-999');
       expect(mockBudgetRepo.committedTotal).toHaveBeenCalledWith('event-999');
@@ -1498,6 +1502,61 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       );
       expect(component.photoCount()).toBe(0);
       expect(component.recentPhotos()).toEqual([]);
+    });
+  });
+
+  describe('cambio de evento en la misma instancia (C7)', () => {
+    const batchOfA: InvitationBatchRow = {
+      id: 'batch-a',
+      event_id: 'event-123',
+      name: 'Tanda de A',
+      rsvp_deadline: '2026-11-20T23:59:59-05:00',
+      created_at: '2026-10-02T00:00:00-05:00',
+    };
+
+    it('al pasar de A a B no queda el evento, ni los conteos, ni los resúmenes, ni las tandas de A', async () => {
+      mockEventContext.batches.set([batchOfA]);
+      mockTasksRepo.list.mockResolvedValue([makeMockTask({ id: 'task-a' })]);
+      mockBudgetRepo.getBudget.mockResolvedValue(5_000_000);
+      mockBudgetRepo.committedTotal.mockResolvedValue(2_200_000);
+      mockPhotosRepo.list.mockResolvedValue([makeMockPhoto('photo-a')]);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      expect(component.event()?.id).toBe('event-123');
+      expect(component.counts()).toEqual(mockAttendance.rsvp);
+      expect(component.tasksSummaryText()).toBe('1 pendiente');
+      expect(component.budgetSummaryText()).toBe(
+        `Van ${formatCop(2_200_000)} de ${formatCop(5_000_000)}`,
+      );
+      expect(component.photoCount()).toBe(1);
+
+      const pendingContext = deferred<void>();
+      const pendingAttendance = deferred<EventAttendance>();
+      mockEventContext.load.mockReturnValueOnce(pendingContext.promise);
+      mockEventsRepo.attendanceFor.mockReturnValueOnce(pendingAttendance.promise);
+
+      fixture.componentRef.setInput('id', 'event-999');
+      component.ionViewWillEnter();
+
+      expect(component.event()).toBeNull();
+      expect(component.counts()).toEqual({ accepted: 0, pending: 0, declined: 0, total: 0 });
+      expect(component.arrivals()).toEqual({
+        confirmed: 0,
+        arrivedConfirmed: 0,
+        arrivedUnconfirmed: 0,
+        arrivedTotal: 0,
+      });
+      expect(component.tasks()).toBeNull();
+      expect(component.budgetSummaryText()).toBeNull();
+      expect(component.photoCount()).toBeNull();
+      expect(component.recentPhotos()).toEqual([]);
+      expect(component.thumbnailUrls()).toEqual({});
+      expect(component.deadlineDateText()).toBe('');
+
+      pendingContext.resolve();
+      pendingAttendance.resolve(mockAttendance);
+      await fixture.whenStable();
     });
   });
 });
