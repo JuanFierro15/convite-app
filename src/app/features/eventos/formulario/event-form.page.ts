@@ -53,6 +53,7 @@ import {
   HONOREE_NAME_MAX,
   InvitationBatchRow,
   InvitationBatchesRepository,
+  LOAD_ERROR_MESSAGE,
   ThemeId,
   ThemeService,
   endOfDayBogota,
@@ -454,6 +455,12 @@ export class EventFormPage implements ViewWillEnter {
       }
 
       const currentEvent = this.eventContext.event();
+      // Otra carga dejó otro evento en el contexto; sin evento (acceso perdido) se avisa abajo.
+      if (currentEvent !== null && currentEvent.id !== eventId) {
+        this.loadError.set(LOAD_ERROR_MESSAGE);
+        return;
+      }
+
       const currentRole = this.eventContext.role();
 
       if (currentRole !== 'owner' || !currentEvent) {

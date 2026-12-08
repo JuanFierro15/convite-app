@@ -470,14 +470,16 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
         photos,
       }) => {
         const hadGoodEvent = this.lastGoodEvent()?.id === eventId;
-        if (loadedEvent && loadedEvent.id === eventId) {
+        if (contextError) {
+          // Una recarga fallida del mismo evento lo deja en el contexto (también el que trajo
+          // otra visita): la pantalla lo sigue mostrando y hay que avisar de la falla.
+          if (this.event() !== null) {
+            void this.notice.show(contextError, 'danger');
+          }
+        } else if (loadedEvent && loadedEvent.id === eventId) {
           this.lastGoodEvent.set(loadedEvent);
           this.lastGoodIsOwner.set(loadedIsOwner);
           this.lastGoodBatches.set(loadedBatches);
-        } else if (contextError) {
-          if (hadGoodEvent) {
-            void this.notice.show(contextError, 'danger');
-          }
         } else if (loadedEvent === null) {
           // El servicio respondió sin error pero sin evento: ya no existe o se perdió el acceso.
           this.lastGoodEvent.set(null);

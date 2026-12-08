@@ -614,7 +614,13 @@ export class InvitationFormComponent implements OnInit, OnDestroy {
       await this.invitationActions.showError(err);
       if (err instanceof Error && err.message === BATCH_GONE_MESSAGE) {
         await this.eventContext.load(targetEventId, { force: true });
-        this.form.controls.batch_id.setValue(latestBatchId(this.batches()) ?? 'first');
+        // Una recarga fallida conserva las tandas anteriores, incluida la borrada: sin una
+        // lista confiable se vuelve a la primera tanda.
+        this.form.controls.batch_id.setValue(
+          this.eventContext.error() !== null
+            ? 'first'
+            : (latestBatchId(this.batches()) ?? 'first'),
+        );
         this.form.controls.batch_id.markAsDirty();
       }
     } finally {

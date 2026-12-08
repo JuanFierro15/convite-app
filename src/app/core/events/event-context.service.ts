@@ -7,6 +7,12 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { ThemeService } from '../theme/theme.service';
 import { sortBatches } from '../utils/invitation-batches';
 
+interface PendingLoad {
+  ticket: number;
+  eventId: string;
+  promise: Promise<void>;
+}
+
 @Injectable({ providedIn: 'root' })
 export class EventContextService {
   private readonly supabase = inject(SupabaseService);
@@ -27,24 +33,65 @@ export class EventContextService {
 
   readonly isOwner = computed<boolean>(() => this.roleSignal() === 'owner');
 
-  async load(eventId: string, options?: { force?: boolean }): Promise<void> {
-    if (!options?.force && this.eventSignal()?.id === eventId && this.roleSignal() !== null) {
-      return;
+  private ticket = 0;
+  private settledTicket = 0;
+  private pending: PendingLoad | null = null;
+
+  load(eventId: string, options?: { force?: boolean }): Promise<void> {
+    if (!options?.force) {
+      if (this.pending === null) {
+        if (
+          this.eventSignal()?.id === eventId &&
+          this.roleSignal() !== null &&
+          this.errorSignal() === null
+        ) {
+          return Promise.resolve();
+        }
+      } else if (this.pending.eventId === eventId) {
+        return this.pending.promise;
+      }
     }
 
+    const ticket = ++this.ticket;
     this.loadingSignal.set(true);
     this.errorSignal.set(null);
+    const promise = this.runLoad(eventId, ticket);
+    // runLoad puede terminar antes del primer await (un fallo que lanza de una vez);
+    // en ese caso no queda como carga en curso.
+    if (this.settledTicket !== ticket) {
+      this.pending = { ticket, eventId, promise };
+    }
+    return promise;
+  }
 
+  setBatches(rows: readonly InvitationBatchRow[]): void {
+    this.batchesSignal.set(sortBatches(rows));
+  }
+
+  clear(): void {
+    this.ticket += 1;
+    this.pending = null;
+    this.eventSignal.set(null);
+    this.roleSignal.set(null);
+    this.batchesSignal.set([]);
+    this.loadingSignal.set(false);
+    this.errorSignal.set(null);
+  }
+
+  private async runLoad(eventId: string, ticket: number): Promise<void> {
     try {
       const userId =
         this.auth.user()?.id ??
         (await this.supabase.client.auth.getSession()).data.session?.user.id ??
         null;
 
+      if (ticket !== this.ticket) {
+        await this.waitForReplacement();
+        return;
+      }
+
       if (!userId) {
-        this.eventSignal.set(null);
-        this.roleSignal.set(null);
-        this.batchesSignal.set([]);
+        this.applyEmpty();
         return;
       }
 
@@ -59,15 +106,13 @@ export class EventContextService {
         this.supabase.client.from('invitation_batches').select('*').eq('event_id', eventId),
       ]);
 
+      if (ticket !== this.ticket) {
+        await this.waitForReplacement();
+        return;
+      }
+
       if (eventResult.error || memberResult.error || batchesResult.error) {
-        const err = toUserError(
-          eventResult.error ?? memberResult.error ?? batchesResult.error,
-          LOAD_ERROR_MESSAGE,
-        );
-        this.eventSignal.set(null);
-        this.roleSignal.set(null);
-        this.batchesSignal.set([]);
-        this.errorSignal.set(err.message);
+        this.failLoad(eventId, eventResult.error ?? memberResult.error ?? batchesResult.error);
         return;
       }
 
@@ -77,9 +122,7 @@ export class EventContextService {
         (eventData && eventData.created_by === userId ? 'owner' : null);
 
       if (!eventData || !roleData) {
-        this.eventSignal.set(null);
-        this.roleSignal.set(null);
-        this.batchesSignal.set([]);
+        this.applyEmpty();
         return;
       }
 
@@ -88,24 +131,39 @@ export class EventContextService {
       this.batchesSignal.set(sortBatches(batchesResult.data ?? []));
       this.theme.apply(eventData.theme_id);
     } catch (err) {
-      this.eventSignal.set(null);
-      this.roleSignal.set(null);
-      this.batchesSignal.set([]);
-      this.errorSignal.set(toUserError(err, LOAD_ERROR_MESSAGE).message);
+      if (ticket !== this.ticket) {
+        await this.waitForReplacement();
+        return;
+      }
+      this.failLoad(eventId, err);
     } finally {
-      this.loadingSignal.set(false);
+      if (ticket === this.ticket) {
+        this.settledTicket = ticket;
+        this.pending = null;
+        this.loadingSignal.set(false);
+      }
     }
   }
 
-  setBatches(rows: readonly InvitationBatchRow[]): void {
-    this.batchesSignal.set(sortBatches(rows));
+  private failLoad(eventId: string, err: unknown): void {
+    const message = toUserError(err, LOAD_ERROR_MESSAGE).message;
+    // Una recarga fallida del evento que ya se muestra conserva sus datos.
+    if (this.eventSignal()?.id !== eventId) {
+      this.applyEmpty();
+    }
+    this.errorSignal.set(message);
   }
 
-  clear(): void {
+  private async waitForReplacement(): Promise<void> {
+    const pending = this.pending;
+    if (pending !== null) {
+      await pending.promise;
+    }
+  }
+
+  private applyEmpty(): void {
     this.eventSignal.set(null);
     this.roleSignal.set(null);
     this.batchesSignal.set([]);
-    this.loadingSignal.set(false);
-    this.errorSignal.set(null);
   }
 }
