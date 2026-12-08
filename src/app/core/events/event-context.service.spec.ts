@@ -757,4 +757,64 @@ describe('EventContextService', () => {
     expect(service.error()).toBeNull();
     expect(service.loading()).toBe(false);
   });
+
+  describe('C1: el atajo sin force no toma cuando hay error', () => {
+    const preservedBatch = makeBatch('b-a', '2026-11-18T23:59:59-05:00');
+
+    async function loadEventWithError(): Promise<void> {
+      setupFromResponses(okLoad('evt-a', 'owner', [preservedBatch]));
+      await service.load('evt-a');
+      setupFromResponses({
+        eventResult: { data: null, error: { message: 'db_failure' } },
+        memberResult: { data: { role: 'owner' }, error: null },
+        batchesResult: { data: [], error: null },
+      });
+      await service.load('evt-a', { force: true });
+
+      expect(service.event()?.id).toBe('evt-a');
+      expect(service.role()).toBe('owner');
+      expect(service.batches().map((b) => b.id)).toEqual(['b-a']);
+      expect(service.error()).toBe(LOAD_ERROR_MESSAGE);
+    }
+
+    it('vuelve a consultar y limpia el error cuando la carga sale bien', async () => {
+      await loadEventWithError();
+
+      setupFromResponses(
+        okLoad('evt-a', 'helper', [makeBatch('b-new', '2026-11-24T23:59:59-05:00')], {
+          name: 'Evento recuperado',
+        }),
+      );
+      mockSupabase.client.from.mockClear();
+
+      await service.load('evt-a');
+
+      expect(mockSupabase.client.from).toHaveBeenCalledTimes(3);
+      expect(service.event()?.name).toBe('Evento recuperado');
+      expect(service.role()).toBe('helper');
+      expect(service.batches().map((b) => b.id)).toEqual(['b-new']);
+      expect(service.error()).toBeNull();
+      expect(service.loading()).toBe(false);
+    });
+
+    it('vuelve a consultar y conserva el evento con el error si vuelve a fallar', async () => {
+      await loadEventWithError();
+
+      setupFromResponses({
+        eventResult: { data: makeEvent('evt-a'), error: null },
+        memberResult: { data: { role: 'owner' }, error: null },
+        batchesResult: { data: null, error: { message: 'db_failure' } },
+      });
+      mockSupabase.client.from.mockClear();
+
+      await service.load('evt-a');
+
+      expect(mockSupabase.client.from).toHaveBeenCalledTimes(3);
+      expect(service.event()?.id).toBe('evt-a');
+      expect(service.role()).toBe('owner');
+      expect(service.batches().map((b) => b.id)).toEqual(['b-a']);
+      expect(service.error()).toBe(LOAD_ERROR_MESSAGE);
+      expect(service.loading()).toBe(false);
+    });
+  });
 });

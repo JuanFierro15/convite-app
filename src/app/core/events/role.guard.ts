@@ -30,7 +30,7 @@ export const roleGuard: CanActivateFn = async (route) => {
 
   await eventContext.load(eventId);
 
-  if (!eventContext.event() || !eventContext.role()) {
+  if (eventContext.event()?.id !== eventId || !eventContext.role()) {
     return router.createUrlTree(['/eventos']);
   }
 

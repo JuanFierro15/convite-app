@@ -40,7 +40,11 @@ export class EventContextService {
   load(eventId: string, options?: { force?: boolean }): Promise<void> {
     if (!options?.force) {
       if (this.pending === null) {
-        if (this.eventSignal()?.id === eventId && this.roleSignal() !== null) {
+        if (
+          this.eventSignal()?.id === eventId &&
+          this.roleSignal() !== null &&
+          this.errorSignal() === null
+        ) {
           return Promise.resolve();
         }
       } else if (this.pending.eventId === eventId) {

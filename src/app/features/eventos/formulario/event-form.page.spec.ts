@@ -9,6 +9,7 @@ import {
   EventsRepository,
   InvitationBatchRow,
   InvitationBatchesRepository,
+  LOAD_ERROR_MESSAGE,
   ThemeService,
   formatDayMonth,
   sortBatches,
@@ -658,6 +659,51 @@ describe('EventFormPage', () => {
 
       expect(mockEventsRepo.create).toHaveBeenCalledTimes(1);
       expect(mockBudgetRepo.setBudget).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('evento del contexto', () => {
+    it('si al cargar el contexto tiene otro evento pone el error de carga, no navega y no pide el presupuesto', async () => {
+      mockEventContext.load.mockImplementation(async () => {
+        mockEventContext.event.set({ ...mockEvent, id: 'event-otro' });
+        mockEventContext.role.set('owner');
+      });
+      fixture.componentRef.setInput('id', 'event-123');
+
+      component.ionViewWillEnter();
+      await vi.waitFor(() => expect(component.loadError()).toBe(LOAD_ERROR_MESSAGE));
+      fixture.detectChanges();
+
+      expect(component.loadError()).toBe(LOAD_ERROR_MESSAGE);
+      expect(component.loading()).toBe(false);
+      expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
+      expect(router.navigate).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('form')).toBeNull();
+      expect(fixture.nativeElement.querySelector('app-empty-state')).not.toBeNull();
+    });
+
+    it('si al cargar se perdió el acceso (sin evento ni rol) avisa y vuelve al panel sin error de carga', async () => {
+      mockEventContext.load.mockImplementation(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+      });
+      fixture.componentRef.setInput('id', 'event-123');
+
+      component.ionViewWillEnter();
+      await vi.waitFor(() =>
+        expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'event-123', 'panel'], {
+          replaceUrl: true,
+        }),
+      );
+
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'Solo los propietarios pueden editar el evento.',
+          color: 'danger',
+        }),
+      );
+      expect(component.loadError()).toBeNull();
+      expect(mockBudgetRepo.getBudget).not.toHaveBeenCalled();
     });
   });
 
