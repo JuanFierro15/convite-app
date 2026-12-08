@@ -1313,7 +1313,7 @@ describe('InvitationSendPage', () => {
       });
     });
 
-    it('al cambiar de evento, el contexto de otra visita no se usa y el fallo del nuevo evento va a pantalla completa', async () => {
+    it('al cambiar de evento, el fallo del nuevo evento va a pantalla completa', async () => {
       mockInvitationsRepo.list.mockResolvedValueOnce([invitationA]);
       component.ionViewWillEnter();
       await fixture.whenStable();

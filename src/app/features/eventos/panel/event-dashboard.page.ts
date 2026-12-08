@@ -413,9 +413,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
               ? contextResult.reason.message
               : 'No pudimos cargar el evento.'
             : this.eventContext.error();
-        const loadedEvent = this.eventContext.event();
-        const loadedIsOwner = this.eventContext.isOwner();
-        const owner = loadedEvent?.id === eventId ? loadedIsOwner : this.isOwner();
+        const owner = this.eventContext.event()?.id === eventId && this.eventContext.isOwner();
         const [tasks, budget, photos] = await Promise.all([
           this.tasksRepo.list(eventId).catch(() => null),
           owner
@@ -437,8 +435,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
         };
       },
       apply: ({ contextError, attendanceResult, tasks, budget, photos }) => {
-        // Con una carga buena de este evento, una consulta secundaria que falla no borra lo que ya se mostraba.
-        const hadGoodEvent = this.screenLoad.hasLoadedOnce;
+        const hadAppliedLoad = this.screenLoad.hasLoadedOnce;
         if (contextError) {
           // Una recarga fallida del mismo evento lo deja en el contexto: la pantalla lo sigue
           // mostrando y hay que avisar de la falla.
@@ -456,11 +453,11 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
             reason instanceof Error ? reason.message : 'No pudimos cargar el resumen del evento.';
           void this.notice.show(message, 'danger');
         }
-        // Con una carga buena del mismo evento, una consulta secundaria que falla no borra lo que ya se mostraba.
-        if (tasks !== null || !hadGoodEvent) {
+        // Si la pantalla ya aplicó una carga de este evento, una consulta secundaria que falla no borra lo que ya se mostraba.
+        if (tasks !== null || !hadAppliedLoad) {
           this.tasks.set(tasks);
         }
-        if (budget !== undefined && (budget !== null || !hadGoodEvent)) {
+        if (budget !== undefined && (budget !== null || !hadAppliedLoad)) {
           this.budgetSummaryText.set(budget);
         }
         if (photos) {
@@ -468,7 +465,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
           const recent = photos.slice(0, 3);
           this.recentPhotos.set(recent);
           this.loadThumbnails(recent);
-        } else if (!hadGoodEvent) {
+        } else if (!hadAppliedLoad) {
           this.photoCount.set(null);
           this.recentPhotos.set([]);
           this.thumbnailUrls.set({});
