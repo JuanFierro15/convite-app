@@ -117,8 +117,6 @@ export class InvitationSendPage implements ViewWillEnter {
   readonly mode = input<InvitationSendMode>('invitation');
 
   private readonly screenLoad = new ScreenLoad();
-  private readonly lastGoodEvent = signal<EventRow | null>(null);
-  private readonly lastGoodBatches = signal<InvitationBatchRow[]>([]);
   readonly invitations = signal<InvitationWithGuests[]>([]);
   readonly loading = this.screenLoad.loading;
   readonly error = this.screenLoad.error;
@@ -131,31 +129,16 @@ export class InvitationSendPage implements ViewWillEnter {
   readonly showPreview = signal<boolean>(false);
 
   readonly activeEvent = computed<EventRow | null>(() => {
-    const eventId = this.id();
     const fromContext = this.eventContext.event();
-    if (fromContext && fromContext.id === eventId) {
-      return fromContext;
-    }
-    const cached = this.lastGoodEvent();
-    return cached && cached.id === eventId ? cached : null;
+    return fromContext?.id === this.id() ? fromContext : null;
   });
 
   readonly batches = computed<InvitationBatchRow[]>(() => {
-    const eventId = this.id();
     const fromContext = this.eventContext.event();
-    if (fromContext && fromContext.id === eventId && !this.eventContext.error()) {
-      return this.eventContext.batches();
-    }
-    const cached = this.lastGoodEvent();
-    if (cached && cached.id === eventId) {
-      return this.lastGoodBatches();
-    }
-    return this.eventContext.batches();
+    return fromContext?.id === this.id() ? this.eventContext.batches() : [];
   });
   readonly hasBatches = computed<boolean>(() => this.batches().length > 0);
-  readonly selectedBatch = signal<string>(
-    latestBatchId(this.eventContext.batches()) ?? 'all',
-  );
+  readonly selectedBatch = signal<string>('all');
 
   readonly formatPhone = formatPhone;
 
@@ -321,10 +304,6 @@ export class InvitationSendPage implements ViewWillEnter {
     addIcons({ logoWhatsapp, checkmarkCircle, alertCircleOutline });
 
     effect(() => {
-      this.syncCachedEventContext();
-    });
-
-    effect(() => {
       const currentBatches = this.batches();
       const selected = this.selectedBatch();
       if (currentBatches.length === 0) {
@@ -368,7 +347,6 @@ export class InvitationSendPage implements ViewWillEnter {
       this.loading.set(true);
       this.error.set(null);
     }
-    this.syncCachedEventContext();
 
     const outcome = await this.loadAll(eventId);
     await this.finalizeEventContext(outcome);
@@ -389,7 +367,6 @@ export class InvitationSendPage implements ViewWillEnter {
       let event = this.activeEvent();
       if (!event) {
         await this.eventContext.load(this.id(), { force: true });
-        this.syncCachedEventContext();
         event = this.activeEvent();
       }
       if (!event) {
@@ -510,15 +487,11 @@ export class InvitationSendPage implements ViewWillEnter {
     if (this.watchedEventId !== null && this.watchedEventId !== eventId) {
       this.screenLoad.reset();
       this.hasCompletedGoodLoad = false;
-      this.lastGoodEvent.set(null);
-      this.lastGoodBatches.set([]);
       this.invitations.set([]);
       this.skippedIds.set(new Set());
       this.selectedBatch.set('all');
       this.lastOpened.set(null);
       this.markFailed.set(null);
-    } else {
-      this.syncCachedEventContext();
     }
 
     if (!this.hasCompletedGoodLoad) {
@@ -554,7 +527,6 @@ export class InvitationSendPage implements ViewWillEnter {
     }
 
     if (this.screenLoad.hasLoadedOnce) {
-      this.syncCachedEventContext();
       this.hasCompletedGoodLoad = true;
     }
     if (outcome === 'applied') {
@@ -562,18 +534,10 @@ export class InvitationSendPage implements ViewWillEnter {
     }
   }
 
-  private syncCachedEventContext(): void {
-    const eventId = this.id();
-    const event = this.eventContext.event();
-    if (event && event.id === eventId && !this.eventContext.error()) {
-      this.lastGoodEvent.set(event);
-      this.lastGoodBatches.set(this.eventContext.batches());
-    }
-  }
-
   private applyInitialBatchSelection(): void {
+    // La ruta del envío no trae `mode`: con el enlace de entradas del router llega `undefined`.
     if (
-      this.mode() === 'invitation' &&
+      this.mode() !== 'reminder' &&
       !this.eventContext.error() &&
       !this.batchFilterInitialized
     ) {

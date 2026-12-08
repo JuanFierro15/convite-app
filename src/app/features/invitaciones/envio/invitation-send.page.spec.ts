@@ -718,6 +718,62 @@ describe('InvitationSendPage', () => {
       expect(preview).toBe('Hola A, te invitamos a nuestro evento.');
       expect(mockInvitationActions.whatsAppMessage).toHaveBeenCalledWith(invB2First, mockEvent);
     });
+
+    it('C1: con el contexto en otro evento no usa su evento ni sus tandas y filtra todas las invitaciones', () => {
+      const foreignBatch: InvitationBatchRow = {
+        id: 'batch-de-otro-evento',
+        event_id: 'evt-2',
+        name: 'Tanda de otro evento',
+        rsvp_deadline: '2026-11-24T23:59:59-05:00',
+        created_at: '2026-10-03T00:00:00-05:00',
+      };
+      mockEventContext.event.set({ ...mockEvent, id: 'evt-2' });
+      mockEventContext.batches.set([foreignBatch]);
+      component.invitations.set(allBatchInvitations);
+      component.selectedBatch.set(foreignBatch.id);
+
+      expect(component.activeEvent()).toBeNull();
+      expect(component.batches()).toEqual([]);
+      expect(component.filteredInvitations().map((inv) => inv.id)).toEqual(
+        allBatchInvitations.map((inv) => inv.id),
+      );
+    });
+
+    it("C2: selectedBatch empieza en 'all' aunque el contexto ya tenga tandas", () => {
+      mockEventContext.batches.set([batch1, batch2]);
+
+      expect(component.selectedBatch()).toBe('all');
+    });
+
+    it('C2: tras la primera carga buena en modo invitación queda en la tanda más reciente y una segunda carga no la cambia', async () => {
+      mockEventContext.batches.set([batch1, batch2]);
+      mockInvitationsRepo.list.mockResolvedValue(allBatchInvitations);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.selectedBatch()).toBe(batch2.id);
+
+      component.onBatchChange(new CustomEvent('ionChange', { detail: { value: batch1.id } }));
+      await component.retryLoad();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.selectedBatch()).toBe(batch1.id);
+    });
+
+    it('C2: sin mode (como lo deja el router en la ruta del envío) la primera carga buena elige la tanda más reciente', async () => {
+      fixture.componentRef.setInput('mode', undefined);
+      mockEventContext.batches.set([batch1, batch2]);
+      mockInvitationsRepo.list.mockResolvedValue(allBatchInvitations);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.selectedBatch()).toBe(batch2.id);
+    });
   });
 
   describe('modo recordatorio', () => {
@@ -802,6 +858,17 @@ describe('InvitationSendPage', () => {
       expect(component.strategy().backHref).toBe('/eventos/evt-1/panel');
       expect(fixture.nativeElement.querySelector('ion-select')).toBeNull();
       expect(component.queue().map((i) => i.id)).toEqual(['rec-1', 'rec-2']);
+    });
+
+    it("C2: en modo recordatorio la tanda elegida queda en 'all' tras la primera carga buena", async () => {
+      mockEventContext.batches.set([batch1]);
+      mockInvitationsRepo.list.mockResolvedValue([recFirst, recSecond]);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.selectedBatch()).toBe('all');
     });
 
     it('filtra destinatarios confirmados con teléfono sin importar whatsapp_sent_at y excluye ya recordados, declined, pending y sin teléfono', () => {
@@ -1153,8 +1220,6 @@ describe('InvitationSendPage', () => {
 
       mockInvitationsRepo.list.mockResolvedValueOnce([batchInvA, batchInvC]);
       mockEventContext.load.mockImplementationOnce(async () => {
-        mockEventContext.event.set(null);
-        mockEventContext.batches.set([]);
         mockEventContext.error.set('No pudimos cargar el evento.');
       });
 
@@ -1187,8 +1252,6 @@ describe('InvitationSendPage', () => {
 
       mockInvitationsRepo.list.mockResolvedValueOnce([batchInvA, batchInvC]);
       mockEventContext.load.mockImplementationOnce(async () => {
-        mockEventContext.event.set(null);
-        mockEventContext.batches.set([]);
         mockEventContext.error.set('Fallo temporal de contexto.');
       });
 
@@ -1221,7 +1284,7 @@ describe('InvitationSendPage', () => {
       );
     });
 
-    it('en recarga de Realtime, si EventContextService.load falla dejando event en null, conserva la cola y muestra aviso', async () => {
+    it('en recarga de Realtime, si EventContextService.load falla, conserva la cola y muestra aviso', async () => {
       mockInvitationsRepo.list.mockResolvedValueOnce([invitationA, invitationC]);
       component.ionViewWillEnter();
       await fixture.whenStable();
@@ -1230,8 +1293,6 @@ describe('InvitationSendPage', () => {
 
       mockInvitationsRepo.list.mockResolvedValueOnce([invitationA, invitationC]);
       mockEventContext.load.mockImplementationOnce(async () => {
-        mockEventContext.event.set(null);
-        mockEventContext.batches.set([]);
         mockEventContext.error.set('Sin conexión al evento.');
       });
 
@@ -1252,7 +1313,7 @@ describe('InvitationSendPage', () => {
       });
     });
 
-    it('al cambiar de evento limpia el evento guardado y muestra error a pantalla completa si el nuevo evento falla', async () => {
+    it('al cambiar de evento, el fallo del nuevo evento va a pantalla completa', async () => {
       mockInvitationsRepo.list.mockResolvedValueOnce([invitationA]);
       component.ionViewWillEnter();
       await fixture.whenStable();
@@ -1351,9 +1412,8 @@ describe('InvitationSendPage', () => {
       }
 
       function failContext(message: string): void {
+        // Contrato: una recarga fallida del mismo evento conserva evento, rol y tandas.
         mockEventContext.load.mockImplementationOnce(async () => {
-          mockEventContext.event.set(null);
-          mockEventContext.batches.set([]);
           mockEventContext.error.set(message);
         });
       }
@@ -1484,6 +1544,103 @@ describe('InvitationSendPage', () => {
           positionAnchor: 'invitation-send-footer',
         });
       });
+
+      it('C3: una recarga fallida con el contrato del contexto conserva lista, evento y tandas y avisa una sola vez en el pie', async () => {
+        const batch1: InvitationBatchRow = {
+          id: 'batch-1',
+          event_id: 'evt-1',
+          name: 'Tanda uno',
+          rsvp_deadline: '2026-11-20T23:59:59-05:00',
+          created_at: '2026-10-02T00:00:00-05:00',
+        };
+        const batchInvA = createInvitation('inv-a', 'A', '+573001111111', null, batch1.id);
+
+        mockEventContext.batches.set([batch1]);
+        mockInvitationsRepo.list.mockResolvedValueOnce([batchInvA]);
+        component.ionViewWillEnter();
+        await settle();
+        fixture.detectChanges();
+        expect(component.batches()).toEqual([batch1]);
+
+        failContext('No pudimos cargar el evento.');
+        mockInvitationsRepo.list.mockResolvedValueOnce([batchInvA]);
+        await component.retryLoad();
+        await settle();
+        fixture.detectChanges();
+
+        expect(component.error()).toBeNull();
+        expect(component.invitations().map((item) => item.id)).toEqual(['inv-a']);
+        expect(component.activeEvent()).toEqual(mockEvent);
+        expect(component.batches()).toEqual([batch1]);
+        expect(component.current()?.id).toBe('inv-a');
+        expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+        expect(mockToastCtrl.create).toHaveBeenCalledWith({
+          message: 'No pudimos cargar el evento.',
+          color: 'danger',
+          duration: 3000,
+          position: 'bottom',
+          positionAnchor: 'invitation-send-footer',
+        });
+      });
+    });
+  });
+
+  describe('cambio de evento en la misma instancia (C7)', () => {
+    function deferred<T>(): {
+      promise: Promise<T>;
+      resolve: (value: T) => void;
+      reject: (err: unknown) => void;
+    } {
+      let resolve!: (value: T) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    it('al pasar de evt-1 a evt-2 no queda la lista, ni el evento, ni las tandas, ni la tanda elegida de evt-1', async () => {
+      const batch1: InvitationBatchRow = {
+        id: 'batch-1',
+        event_id: 'evt-1',
+        name: 'Tanda uno',
+        rsvp_deadline: '2026-11-20T23:59:59-05:00',
+        created_at: '2026-10-02T00:00:00-05:00',
+      };
+      const invA = createInvitation('inv-a7', 'Familia Siete', '+573007777777', null, batch1.id);
+
+      mockEventContext.batches.set([batch1]);
+      mockInvitationsRepo.list.mockResolvedValueOnce([invA]);
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(component.activeEvent()?.id).toBe('evt-1');
+      expect(component.invitations().map((item) => item.id)).toEqual(['inv-a7']);
+      expect(component.selectedBatch()).toBe('batch-1');
+
+      component.skippedIds.set(new Set(['inv-a7']));
+      component.lastOpened.set({ id: 'inv-a7', groupName: 'Familia Siete' });
+      component.markFailed.set({ id: 'inv-a7', groupName: 'Familia Siete' });
+
+      const pendingContext = deferred<void>();
+      mockEventContext.load.mockReturnValueOnce(pendingContext.promise);
+      mockInvitationsRepo.list.mockResolvedValueOnce([]);
+      fixture.componentRef.setInput('id', 'evt-2');
+      component.ionViewWillEnter();
+
+      expect(component.invitations()).toEqual([]);
+      expect(component.activeEvent()).toBeNull();
+      expect(component.batches()).toEqual([]);
+      expect(component.selectedBatch()).toBe('all');
+      expect(component.lastOpened()).toBeNull();
+      expect(component.markFailed()).toBeNull();
+      expect(component.skippedIds().size).toBe(0);
+
+      pendingContext.resolve();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   });
 });

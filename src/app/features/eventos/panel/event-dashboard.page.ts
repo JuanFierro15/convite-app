@@ -138,38 +138,22 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
 
   protected readonly tablesEnabled = TABLES_ENABLED;
 
-  private readonly lastGoodEvent = signal<EventRow | null>(null);
-  private readonly lastGoodIsOwner = signal<boolean | null>(null);
-  private readonly lastGoodBatches = signal<InvitationBatchRow[] | null>(null);
-
   // Los datos del contexto solo valen si son del evento de esta pantalla.
   private readonly contextMatches = computed<boolean>(
     () => this.eventContext.event()?.id === this.id(),
   );
-  private readonly lastGoodMatches = computed<boolean>(
-    () => this.lastGoodEvent()?.id === this.id(),
+
+  readonly event = computed<EventRow | null>(() =>
+    this.contextMatches() ? this.eventContext.event() : null,
   );
 
-  readonly event = computed<EventRow | null>(() => {
-    if (this.contextMatches()) {
-      return this.eventContext.event();
-    }
-    return this.lastGoodMatches() ? this.lastGoodEvent() : null;
-  });
+  readonly isOwner = computed<boolean>(() =>
+    this.contextMatches() ? this.eventContext.isOwner() : false,
+  );
 
-  readonly isOwner = computed<boolean>(() => {
-    if (this.contextMatches()) {
-      return this.eventContext.isOwner();
-    }
-    return this.lastGoodMatches() ? (this.lastGoodIsOwner() ?? false) : false;
-  });
-
-  private readonly batches = computed<InvitationBatchRow[]>(() => {
-    if (this.contextMatches()) {
-      return this.eventContext.batches();
-    }
-    return this.lastGoodMatches() ? (this.lastGoodBatches() ?? []) : [];
-  });
+  private readonly batches = computed<InvitationBatchRow[]>(() =>
+    this.contextMatches() ? this.eventContext.batches() : [],
+  );
 
   readonly error = computed<string | null>(() =>
     this.event() !== null ? null : this.eventContext.error(),
@@ -324,9 +308,6 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
     const eventId = this.id();
     if (this.event()?.id !== eventId) {
       this.eventContext.clear();
-      this.lastGoodEvent.set(null);
-      this.lastGoodIsOwner.set(null);
-      this.lastGoodBatches.set(null);
       this.screenLoad.reset();
       this.budgetSummaryText.set(null);
       this.tasks.set(null);
@@ -432,10 +413,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
               ? contextResult.reason.message
               : 'No pudimos cargar el evento.'
             : this.eventContext.error();
-        const loadedEvent = this.eventContext.event();
-        const loadedIsOwner = this.eventContext.isOwner();
-        const loadedBatches = this.eventContext.batches();
-        const owner = loadedEvent?.id === eventId ? loadedIsOwner : this.isOwner();
+        const owner = this.eventContext.event()?.id === eventId && this.eventContext.isOwner();
         const [tasks, budget, photos] = await Promise.all([
           this.tasksRepo.list(eventId).catch(() => null),
           owner
@@ -450,41 +428,20 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
         ]);
         return {
           contextError,
-          loadedEvent,
-          loadedIsOwner,
-          loadedBatches,
           attendanceResult,
           tasks,
           budget,
           photos,
         };
       },
-      apply: ({
-        contextError,
-        loadedEvent,
-        loadedIsOwner,
-        loadedBatches,
-        attendanceResult,
-        tasks,
-        budget,
-        photos,
-      }) => {
-        const hadGoodEvent = this.lastGoodEvent()?.id === eventId;
+      apply: ({ contextError, attendanceResult, tasks, budget, photos }) => {
+        const hadAppliedLoad = this.screenLoad.hasLoadedOnce;
         if (contextError) {
-          // Una recarga fallida del mismo evento lo deja en el contexto (también el que trajo
-          // otra visita): la pantalla lo sigue mostrando y hay que avisar de la falla.
+          // Una recarga fallida del mismo evento lo deja en el contexto: la pantalla lo sigue
+          // mostrando y hay que avisar de la falla.
           if (this.event() !== null) {
             void this.notice.show(contextError, 'danger');
           }
-        } else if (loadedEvent && loadedEvent.id === eventId) {
-          this.lastGoodEvent.set(loadedEvent);
-          this.lastGoodIsOwner.set(loadedIsOwner);
-          this.lastGoodBatches.set(loadedBatches);
-        } else if (loadedEvent === null) {
-          // El servicio respondió sin error pero sin evento: ya no existe o se perdió el acceso.
-          this.lastGoodEvent.set(null);
-          this.lastGoodIsOwner.set(null);
-          this.lastGoodBatches.set(null);
         }
 
         if (attendanceResult.status === 'fulfilled') {
@@ -496,11 +453,11 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
             reason instanceof Error ? reason.message : 'No pudimos cargar el resumen del evento.';
           void this.notice.show(message, 'danger');
         }
-        // Con una carga buena del mismo evento, una consulta secundaria que falla no borra lo que ya se mostraba.
-        if (tasks !== null || !hadGoodEvent) {
+        // Si la pantalla ya aplicó una carga de este evento, una consulta secundaria que falla no borra lo que ya se mostraba.
+        if (tasks !== null || !hadAppliedLoad) {
           this.tasks.set(tasks);
         }
-        if (budget !== undefined && (budget !== null || !hadGoodEvent)) {
+        if (budget !== undefined && (budget !== null || !hadAppliedLoad)) {
           this.budgetSummaryText.set(budget);
         }
         if (photos) {
@@ -508,7 +465,7 @@ export class EventDashboardPage implements ViewWillEnter, ViewWillLeave {
           const recent = photos.slice(0, 3);
           this.recentPhotos.set(recent);
           this.loadThumbnails(recent);
-        } else if (!hadGoodEvent) {
+        } else if (!hadAppliedLoad) {
           this.photoCount.set(null);
           this.recentPhotos.set([]);
           this.thumbnailUrls.set({});
