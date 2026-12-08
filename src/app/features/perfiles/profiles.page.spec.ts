@@ -463,12 +463,10 @@ describe('ProfilesPage', () => {
     expect(component.profiles()[2].name).toBe('Abuela');
   });
 
-  it('si EventContextService.load falla al volver a entrar conserva teamId y perfiles y muestra aviso', async () => {
+  it('C1: si EventContextService.load falla al volver a entrar el mismo evento conserva teamId y perfiles y avisa una sola vez', async () => {
     await component.ionViewWillEnter();
 
     mockEventContext.load.mockImplementationOnce(async () => {
-      mockEventContext.event.set(null);
-      mockEventContext.role.set(null);
       mockEventContext.error.set('Error de contexto en perfiles');
     });
 
@@ -479,6 +477,7 @@ describe('ProfilesPage', () => {
     expect(component.teamId()).toBe('team-1');
     expect(component.profiles()).toEqual(allSampleProfiles);
     expect(router.navigate).not.toHaveBeenCalled();
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
     expect(mockToastCtrl.create).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'Error de contexto en perfiles',
@@ -518,5 +517,215 @@ describe('ProfilesPage', () => {
     expect(component.profiles()).toEqual(allSampleProfiles);
     expect(component.error()).toBeNull();
     expect(complete).toHaveBeenCalledTimes(1);
+  });
+
+  it('C4: con el contexto en otro evento carga el evento de la ruta y usa su team_id', async () => {
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(routeEvent);
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(mockEventContext.load).toHaveBeenCalledWith('evt-123');
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).toHaveBeenCalledWith('team-1');
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.teamId()).toBe('team-1');
+  });
+
+  it('C4: si falla la carga del evento de la ruta no consulta con el team_id de otro evento', async () => {
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al entrar');
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(mockProfilesRepo.list).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.teamId()).toBeNull();
+    expect(component.error()).toBe('Sin red al entrar');
+  });
+
+  it('R1: con carga buena, si falla la recarga del evento de la ruta conserva los perfiles y avisa una sola vez', async () => {
+    await component.ionViewWillEnter();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al recargar los perfiles');
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+    fixture.detectChanges();
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-123');
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Sin red al recargar los perfiles',
+        color: 'danger',
+      }),
+    );
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.teamId()).toBe('team-1');
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('R2: sin carga buena, si routeEvent falla con el contexto en otro evento muestra el error a pantalla completa sin aviso', async () => {
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        mockEventContext.event.set(null);
+        mockEventContext.role.set(null);
+        mockEventContext.error.set('Sin red al cargar los perfiles');
+      });
+
+    await component.ionViewWillEnter();
+    fixture.detectChanges();
+
+    expect(mockEventContext.load).toHaveBeenCalledTimes(2);
+    expect(component.error()).toBe('Sin red al cargar los perfiles');
+    expect(component.loading()).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Sin red al cargar los perfiles');
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('C4: si tras recargar el contexto sigue en otro evento sin error, conserva los perfiles y avisa una sola vez', async () => {
+    await component.ionViewWillEnter();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'No pudimos cargar los perfiles.', color: 'danger' }),
+    );
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('C4: acceso perdido al refrescar tras cambiar el contexto de evento va al panel sin aviso ni consulta del otro team_id', async () => {
+    await component.ionViewWillEnter();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledWith('evt-123');
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({ target: { complete } } as unknown as CustomEvent);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-123');
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-123', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).not.toHaveBeenCalled();
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockProfilesRepo.canManage).not.toHaveBeenCalledWith('evt-otro');
+    expect(component.teamId()).toBe('team-1');
+    expect(component.profiles()).toEqual(allSampleProfiles);
+  });
+
+  it('C5: al volver a entrar refresca y al cambiar de evento no queda nada del anterior', async () => {
+    await component.ionViewWillEnter();
+    expect(component.activeProfiles().length).toBe(2);
+
+    mockProfilesRepo.list.mockResolvedValueOnce([
+      { ...sampleActiveProfiles[0], name: 'Juan Diego' },
+    ]);
+    await component.ionViewWillEnter();
+    expect(component.activeProfiles().map((p) => p.name)).toEqual(['Juan Diego']);
+
+    const routeEvent = mockEventContext.event()!;
+    const eventB: EventRow = {
+      ...routeEvent,
+      id: 'evt-otro',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    };
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(eventB);
+    });
+    mockProfilesRepo.list.mockResolvedValue([
+      {
+        id: 'prof-b',
+        team_id: 'team-2',
+        name: 'Familia Ejemplo',
+        sort_order: 0,
+        archived_at: null,
+        created_at: '2026-11-01T00:00:00Z',
+      },
+    ]);
+
+    fixture.componentRef.setInput('id', 'evt-otro');
+    await component.ionViewWillEnter();
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-otro');
+    expect(mockProfilesRepo.list).toHaveBeenCalledTimes(3);
+    expect(mockProfilesRepo.list).toHaveBeenLastCalledWith('team-2');
+    expect(component.teamId()).toBe('team-2');
+    expect(component.profiles().map((p) => p.name)).toEqual(['Familia Ejemplo']);
   });
 });

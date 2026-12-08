@@ -767,8 +767,6 @@ describe('BudgetPage', () => {
     expect(mockTeamProfilesRepo.list).toHaveBeenCalledWith('team-1');
 
     mockEventContext.load.mockImplementationOnce(async () => {
-      mockEventContext.event.set(null);
-      mockEventContext.role.set(null);
       mockEventContext.error.set('Error de conexión del evento');
     });
 
@@ -796,11 +794,17 @@ describe('BudgetPage', () => {
     expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
   });
 
-  it('con una carga buena, al volver a entrar con el contexto fallando y role en null vuelve a suscribirse', async () => {
+  it('C3: con una carga buena, una recarga fallida del propio evento tras cambiar el contexto de evento vuelve a suscribirse', async () => {
     await component.ionViewWillEnter();
     expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
     component.ionViewWillLeave();
 
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
     mockEventContext.load.mockImplementationOnce(async () => {
       mockEventContext.event.set(null);
       mockEventContext.role.set(null);
@@ -860,5 +864,227 @@ describe('BudgetPage', () => {
 
     expect(component.error()).toBe('Sin red al entrar.');
     expect(mockRealtime.watch).not.toHaveBeenCalled();
+  });
+
+  it('C1: una recarga fallida del mismo evento conserva los datos, avisa una sola vez y sigue suscrito', async () => {
+    await component.ionViewWillEnter();
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(1);
+    component.ionViewWillLeave();
+
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.error.set('Sin red al recargar');
+    });
+
+    await component.ionViewWillEnter();
+
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Sin red al recargar', color: 'danger' }),
+    );
+    expect(component.error()).toBeNull();
+    expect(component.budget()).toBe(1000000);
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(mockRealtime.watch).toHaveBeenCalledTimes(2);
+  });
+
+  it('C4: con el contexto en otro evento, una recarga por Realtime carga el de la ruta y usa su team_id', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(routeEvent);
+    });
+
+    onRealtimeChange?.();
+    await vi.waitFor(() => expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(2));
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.expenses()).toEqual(mockExpenses);
+  });
+
+  it('C4: si falla la recarga del evento de la ruta no consulta con el team_id de otro evento', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al recargar');
+    });
+
+    onRealtimeChange?.();
+    await vi.waitFor(() =>
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Sin red al recargar', color: 'danger' }),
+      ),
+    );
+
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.error()).toBeNull();
+  });
+
+  it('C4: si tras recargar el contexto sigue en otro evento sin error, conserva los datos y avisa una sola vez', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+
+    onRealtimeChange?.();
+    await vi.waitFor(() =>
+      expect(mockToastCtrl.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          message: 'No pudimos cargar el presupuesto.',
+          color: 'danger',
+        }),
+      ),
+    );
+
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.expenses()).toEqual(mockExpenses);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('C4: acceso perdido por Realtime tras cambiar el contexto de evento va al panel con aviso y sin consultar el otro team_id', async () => {
+    let onRealtimeChange: (() => void) | undefined;
+    mockRealtime.watch.mockImplementation(
+      (_eventId: string, _tables: string[], cb: () => void) => {
+        onRealtimeChange = cb;
+        return vi.fn();
+      },
+    );
+
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledWith('evt-1');
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set(null);
+    });
+
+    onRealtimeChange?.();
+    await vi.waitFor(() => expect(router.navigate).toHaveBeenCalled());
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1');
+    expect(router.navigate).toHaveBeenCalledWith(['/eventos', 'evt-1', 'panel'], {
+      replaceUrl: true,
+    });
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Solo los propietarios pueden ver el presupuesto.',
+        color: 'danger',
+      }),
+    );
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.canManage).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.canManage).not.toHaveBeenCalledWith('evt-2');
+    expect(component.expenses()).toEqual(mockExpenses);
+  });
+
+  it('C5: al volver a entrar recarga el evento de la ruta y al cambiar de evento no queda nada del anterior', async () => {
+    await component.ionViewWillEnter();
+    expect(component.expenses().length).toBe(3);
+
+    mockBudgetRepo.listExpenses.mockResolvedValueOnce([
+      { ...mockExpenses[0], description: 'Pasabocas extra' },
+    ]);
+    await component.ionViewWillEnter();
+    expect(component.expenses().map((e) => e.description)).toEqual(['Pasabocas extra']);
+
+    const routeEvent = mockEventContext.event()!;
+    const eventB: EventRow = {
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    };
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(eventB);
+    });
+    mockBudgetRepo.getBudget.mockResolvedValue(400000);
+    mockBudgetRepo.listExpenses.mockResolvedValue([
+      { ...mockExpenses[0], id: 'exp-b', event_id: 'evt-2', description: 'Salón', payments: [] },
+    ]);
+    mockBudgetRepo.listCategories.mockResolvedValue([
+      { ...mockCategories[0], id: 'cat-b', event_id: 'evt-2', name: 'Salón' },
+    ]);
+    mockTeamProfilesRepo.list.mockResolvedValue([
+      { ...mockProfiles[0], id: 'prof-b', team_id: 'team-2', name: 'Familia Ejemplo' },
+    ]);
+
+    fixture.componentRef.setInput('id', 'evt-2');
+    await component.ionViewWillEnter();
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-2', { force: false });
+    expect(mockBudgetRepo.listExpenses).toHaveBeenLastCalledWith('evt-2');
+    expect(component.expenses().map((e) => e.description)).toEqual(['Salón']);
+    expect(component.categories().map((c) => c.name)).toEqual(['Salón']);
+    expect(component.profiles().map((p) => p.team_id)).toEqual(['team-2']);
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-2');
   });
 });

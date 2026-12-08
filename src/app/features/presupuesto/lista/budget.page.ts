@@ -142,7 +142,6 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
   readonly expenseListStart = viewChild<ElementRef<HTMLElement>>('expenseListStart');
 
   private loadedEventId: string | null = null;
-  private lastEvent: EventRow | null = null;
   private stopRealtime: (() => void) | null = null;
 
   readonly summary = computed<BudgetSummary>(() =>
@@ -349,7 +348,6 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
     const eventId = this.id();
     if (this.loadedEventId !== null && this.loadedEventId !== eventId) {
       this.screenLoad.reset();
-      this.lastEvent = null;
       this.budget.set(null);
       this.expenses.set([]);
       this.categories.set([]);
@@ -380,11 +378,6 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
         return;
       }
 
-      const currentEvent = this.eventContext.event();
-      if (currentEvent?.id === eventId) {
-        this.lastEvent = currentEvent;
-      }
-
       if (this.eventContext.role() !== 'owner') {
         await this.notice.show('Solo los propietarios pueden ver el presupuesto.', 'danger');
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
@@ -401,11 +394,49 @@ export class BudgetPage implements ViewWillEnter, ViewWillLeave {
     }
   }
 
+  // La pantalla solo usa el evento de su ruta. Si el contexto tiene otro, lo vuelve
+  // a cargar y, si no lo consigue, conserva lo que muestra y avisa una vez.
+  private async routeEvent(eventId: string): Promise<EventRow | null> {
+    const current = this.eventContext.event();
+    if (current?.id === eventId) {
+      return current;
+    }
+
+    await this.eventContext.load(eventId);
+    if (this.id() !== eventId) {
+      return null;
+    }
+
+    const contextEvent = this.eventContext.event();
+    const contextError = this.eventContext.error();
+
+    if (contextError === null && this.eventContext.role() === null) {
+      await this.notice.show('Solo los propietarios pueden ver el presupuesto.', 'danger');
+      await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
+      return null;
+    }
+
+    if (contextError !== null || contextEvent?.id !== eventId) {
+      const message = contextError ?? 'No pudimos cargar el presupuesto.';
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.error.set(message);
+        this.loading.set(false);
+      } else {
+        await this.notice.show(message, 'danger');
+      }
+      return null;
+    }
+
+    return contextEvent;
+  }
+
   private async loadData(): Promise<void> {
     const eventId = this.id();
-    const currentEvent = this.eventContext.event();
-    const resolvedEvent = currentEvent?.id === eventId ? currentEvent : this.lastEvent;
-    const teamId = resolvedEvent?.team_id;
+    const event = await this.routeEvent(eventId);
+    if (event === null || this.id() !== eventId) {
+      return;
+    }
+    const teamId = event.team_id;
 
     await this.screenLoad.run({
       fetch: async () => {
