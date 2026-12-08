@@ -387,11 +387,11 @@ describe('ExpenseDetailPage', () => {
       );
 
     const enterFirst = component.ionViewWillEnter();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(1));
 
     fixture.componentRef.setInput('expenseId', 'exp-2');
     const enterSecond = component.ionViewWillEnter();
-    await Promise.resolve();
+    await vi.waitFor(() => expect(mockBudgetRepo.getExpense).toHaveBeenCalledTimes(2));
 
     resolveSecond(mockPaidExpense);
     await enterSecond;
@@ -442,12 +442,10 @@ describe('ExpenseDetailPage', () => {
     expect(component.expense()).toEqual(updatedExpense);
   });
 
-  it('si EventContextService.load falla al recargar conserva el gasto y muestra aviso', async () => {
+  it('C1: si EventContextService.load falla al recargar el mismo evento conserva el gasto y avisa una sola vez', async () => {
     await component.ionViewWillEnter();
 
     mockEventContext.load.mockImplementationOnce(async () => {
-      mockEventContext.event.set(null);
-      mockEventContext.role.set(null);
       mockEventContext.error.set('Error de contexto en gasto');
     });
 
@@ -459,6 +457,9 @@ describe('ExpenseDetailPage', () => {
     expect(complete).toHaveBeenCalledTimes(1);
     expect(component.error()).toBeNull();
     expect(component.expense()).toEqual(mockPartialExpense);
+    expect(component.categories()).toEqual(mockCategories);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
     expect(mockToastCtrl.create).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'Error de contexto en gasto',
@@ -466,5 +467,141 @@ describe('ExpenseDetailPage', () => {
         duration: 3000,
       }),
     );
+  });
+
+  it('C4: con el contexto en otro evento, una recarga carga el de la ruta y usa su team_id', async () => {
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(routeEvent);
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1', { force: true });
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(2);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.expense()).toEqual(mockPartialExpense);
+  });
+
+  it('C4: si falla la recarga del evento de la ruta no consulta con el team_id de otro evento', async () => {
+    const routeEvent = mockEventContext.event()!;
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.role.set(null);
+      mockEventContext.error.set('Sin red al recargar el gasto');
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.expense()).toEqual(mockPartialExpense);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.error()).toBeNull();
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Sin red al recargar el gasto', color: 'danger' }),
+    );
+  });
+
+  it('C4: si tras recargar el contexto sigue en otro evento sin error, conserva el gasto y avisa una sola vez', async () => {
+    await component.ionViewWillEnter();
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+
+    mockEventContext.event.set({
+      ...mockEventContext.event()!,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+
+    const complete = vi.fn();
+    await component.handleRefresh({
+      target: { complete },
+    } as unknown as Parameters<ExpenseDetailPage['handleRefresh']>[0]);
+
+    expect(mockToastCtrl.create).toHaveBeenCalledTimes(1);
+    expect(mockToastCtrl.create).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'No pudimos cargar el gasto.', color: 'danger' }),
+    );
+    expect(mockTeamProfilesRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.expense()).toEqual(mockPartialExpense);
+    expect(component.profiles()).toEqual(mockProfiles);
+    expect(component.error()).toBeNull();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('C5: al volver a entrar recarga el gasto y al cambiar de evento no deja datos del anterior', async () => {
+    await component.ionViewWillEnter();
+    expect(component.expense()?.id).toBe('exp-1');
+    expect(component.profiles().length).toBe(2);
+
+    mockBudgetRepo.getExpense.mockResolvedValueOnce({
+      ...mockPartialExpense,
+      description: 'Bebidas actualizadas',
+    });
+    await component.ionViewWillEnter();
+    expect(component.expense()?.description).toBe('Bebidas actualizadas');
+
+    const routeEvent = mockEventContext.event()!;
+    const eventB: EventRow = {
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    };
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(eventB);
+    });
+    mockBudgetRepo.getExpense.mockResolvedValue({
+      ...mockPaidExpense,
+      id: 'exp-b',
+      event_id: 'evt-2',
+      description: 'Salón de ejemplo',
+    });
+    mockBudgetRepo.listCategories.mockResolvedValue([
+      { ...mockCategories[0], id: 'cat-b', event_id: 'evt-2', name: 'Salón' },
+    ]);
+    mockTeamProfilesRepo.list.mockResolvedValue([
+      { ...mockProfiles[0], id: 'prof-b', team_id: 'team-2', name: 'Familia Ejemplo' },
+    ]);
+
+    fixture.componentRef.setInput('id', 'evt-2');
+    fixture.componentRef.setInput('expenseId', 'exp-b');
+    await component.ionViewWillEnter();
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-2', { force: false });
+    expect(component.expense()?.id).toBe('exp-b');
+    expect(component.expense()?.description).toBe('Salón de ejemplo');
+    expect(component.categories().map((c) => c.name)).toEqual(['Salón']);
+    expect(component.profiles().map((p) => p.team_id)).toEqual(['team-2']);
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-2');
   });
 });

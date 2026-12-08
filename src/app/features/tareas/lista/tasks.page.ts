@@ -128,27 +128,15 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
 
   private stopRealtime: (() => void) | null = null;
   private activeEventId: string | null = null;
-  private readonly lastEvent = signal<EventRow | null>(null);
-  private readonly lastIsOwner = signal<boolean>(false);
 
   readonly currentEvent = computed<EventRow | null>(() => {
     const ctxEvent = this.eventContext.event();
-    if (ctxEvent && ctxEvent.id === this.id()) {
-      return ctxEvent;
-    }
-    const saved = this.lastEvent();
-    return saved && saved.id === this.id() ? saved : null;
+    return ctxEvent && ctxEvent.id === this.id() ? ctxEvent : null;
   });
 
   readonly isOwner = computed<boolean>(() => {
     const ctxEvent = this.eventContext.event();
-    if (ctxEvent && ctxEvent.id === this.id()) {
-      return this.eventContext.isOwner();
-    }
-    if (this.lastEvent()?.id === this.id()) {
-      return this.lastIsOwner();
-    }
-    return this.eventContext.isOwner();
+    return ctxEvent && ctxEvent.id === this.id() ? this.eventContext.isOwner() : false;
   });
 
   readonly linksMap = computed<Map<string, TaskExpenseLink>>(() => {
@@ -223,8 +211,6 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
 
     if (this.activeEventId !== null && this.activeEventId !== eventId) {
       this.screenLoad.reset();
-      this.lastEvent.set(null);
-      this.lastIsOwner.set(false);
       this.tasks.set([]);
       this.profiles.set([]);
       this.links.set([]);
@@ -321,12 +307,6 @@ export class TasksPage implements ViewWillEnter, ViewWillLeave {
         await this.notice.show(contextError, 'danger', { duration: 3500 });
       }
       return;
-    }
-
-    const loadedEvent = this.eventContext.event();
-    if (loadedEvent && loadedEvent.id === eventId) {
-      this.lastEvent.set(loadedEvent);
-      this.lastIsOwner.set(this.eventContext.isOwner());
     }
 
     await this.loadData();

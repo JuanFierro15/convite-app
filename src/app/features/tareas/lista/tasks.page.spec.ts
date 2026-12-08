@@ -480,6 +480,94 @@ describe('TasksPage', () => {
     expect(mockStopRealtime).toHaveBeenCalled();
   });
 
+  it('C4: con el contexto en otro evento currentEvent es null e isOwner es false', () => {
+    mockEventContext.event.set({
+      ...mockEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.isOwner.set(true);
+
+    expect(component.currentEvent()).toBeNull();
+    expect(component.isOwner()).toBe(false);
+  });
+
+  it('C4: con el contexto en otro evento, un aviso de Realtime recarga el evento de la ruta', async () => {
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(1);
+    expect(mockTeamProfilesRepo.list).toHaveBeenLastCalledWith('team-1');
+
+    const routeEvent = mockEventContext.event()!;
+    mockEventContext.event.set({
+      ...routeEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    });
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(routeEvent);
+    });
+
+    const realtimeCallback = mockRealtime.watch.mock.calls[0][2] as () => void;
+    realtimeCallback();
+    await fixture.whenStable();
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-1', { force: false });
+    expect(mockTasksRepo.list).toHaveBeenCalledTimes(2);
+    expect(component.currentEvent()?.id).toBe('evt-1');
+    expect(component.isOwner()).toBe(true);
+    expect(mockTeamProfilesRepo.list).not.toHaveBeenCalledWith('team-2');
+    expect(component.profiles()).toEqual(mockProfiles);
+  });
+
+  it('C5: al volver a entrar recarga y al cambiar de evento no deja datos del anterior', async () => {
+    component.ionViewWillEnter();
+    await fixture.whenStable();
+    expect(component.tasks().map((t) => t.id)).toEqual([
+      'task-overdue',
+      'task-upcoming',
+      'task-done',
+    ]);
+    expect(component.currentEvent()?.id).toBe('evt-1');
+
+    mockTasksRepo.list.mockResolvedValueOnce([
+      { ...mockTasks[0], title: 'Título actualizado' },
+    ]);
+    component.ionViewWillEnter();
+    await vi.waitFor(() =>
+      expect(component.tasks().map((t) => t.title)).toEqual(['Título actualizado']),
+    );
+
+    const eventB: EventRow = {
+      ...mockEvent,
+      id: 'evt-2',
+      name: 'Bautizo de ejemplo',
+      team_id: 'team-2',
+    };
+    mockEventContext.load.mockImplementationOnce(async () => {
+      mockEventContext.event.set(eventB);
+    });
+    mockTasksRepo.list.mockResolvedValue([
+      { ...mockTasks[0], id: 'task-b', event_id: 'evt-2', title: 'Tarea del bautizo' },
+    ]);
+    mockBudgetRepo.linksForTasks.mockResolvedValue([]);
+    mockTeamProfilesRepo.list.mockResolvedValue([
+      { ...mockProfiles[0], id: 'prof-b', team_id: 'team-2', name: 'Familia Ejemplo' },
+    ]);
+
+    fixture.componentRef.setInput('id', 'evt-2');
+    component.ionViewWillEnter();
+    await vi.waitFor(() => expect(component.tasks().map((t) => t.id)).toEqual(['task-b']));
+
+    expect(mockEventContext.load).toHaveBeenLastCalledWith('evt-2', { force: true });
+    expect(mockTasksRepo.list).toHaveBeenLastCalledWith('evt-2');
+    expect(component.profiles().map((p) => p.team_id)).toEqual(['team-2']);
+    expect(component.currentEvent()?.id).toBe('evt-2');
+    expect(component.isOwner()).toBe(true);
+  });
+
   it('tocar .task-info-btn no llama a toggleTaskDone y muestra la descripción; otra vez la oculta; aria-expanded cambia', async () => {
     const taskWithNote: TaskRow = {
       ...mockTasks[0],
@@ -856,9 +944,6 @@ describe('TasksPage', () => {
       expect(component.isOwner()).toBe(true);
 
       mockEventContext.load.mockImplementationOnce(async () => {
-        mockEventContext.event.set(null);
-        mockEventContext.role.set(null);
-        mockEventContext.isOwner.set(false);
         mockEventContext.error.set('Error al recargar contexto');
       });
 

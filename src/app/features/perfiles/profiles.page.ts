@@ -87,7 +87,6 @@ export class ProfilesPage implements ViewWillEnter {
   readonly busy = signal<boolean>(false);
   private readonly pendingProfileIds = new Map<string, string>();
   private loadedEventId: string | null = null;
-  private lastEvent: EventRow | null = null;
 
   readonly activeProfiles = computed<TeamProfileRow[]>(() =>
     this.profiles().filter((p) => p.archived_at === null),
@@ -117,7 +116,6 @@ export class ProfilesPage implements ViewWillEnter {
     const eventId = this.id();
     if (this.loadedEventId !== null && this.loadedEventId !== eventId) {
       this.screenLoad.reset();
-      this.lastEvent = null;
       this.teamId.set(null);
       this.profiles.set([]);
       this.canManage.set(false);
@@ -148,17 +146,6 @@ export class ProfilesPage implements ViewWillEnter {
 
       if (this.eventContext.role() !== 'owner') {
         await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
-        return;
-      }
-
-      const currentEvent = this.eventContext.event();
-      if (currentEvent?.id === eventId) {
-        this.lastEvent = currentEvent;
-      }
-      const teamId =
-        (currentEvent?.id === eventId ? currentEvent : this.lastEvent)?.team_id ?? null;
-      this.teamId.set(teamId);
-      if (!teamId) {
         return;
       }
 
@@ -195,17 +182,59 @@ export class ProfilesPage implements ViewWillEnter {
     }
   }
 
+  // Solo se usa el evento de la ruta. Si el contexto tiene otro, lo vuelve a cargar
+  // y, si no lo consigue, conserva lo que muestra y avisa una vez.
+  private async routeEvent(eventId: string): Promise<EventRow | null> {
+    const current = this.eventContext.event();
+    if (current?.id === eventId) {
+      return current;
+    }
+
+    await this.eventContext.load(eventId);
+    if (this.id() !== eventId) {
+      return null;
+    }
+
+    const contextEvent = this.eventContext.event();
+    const contextError = this.eventContext.error();
+
+    if (contextError === null && this.eventContext.role() === null) {
+      await this.router.navigate(['/eventos', eventId, 'panel'], { replaceUrl: true });
+      return null;
+    }
+
+    if (contextError !== null || contextEvent?.id !== eventId) {
+      const message = contextError ?? 'No pudimos cargar los perfiles.';
+      if (!this.screenLoad.hasLoadedOnce) {
+        this.error.set(message);
+        this.loading.set(false);
+      } else {
+        await this.notice.show(message, 'danger');
+      }
+      return null;
+    }
+
+    return contextEvent;
+  }
+
   async loadProfiles(): Promise<void> {
-    const currentTeamId = this.teamId();
-    if (!currentTeamId) {
+    const eventId = this.id();
+    const event = await this.routeEvent(eventId);
+    if (event === null || this.id() !== eventId) {
       return;
     }
 
-    const eventId = this.id();
+    this.teamId.set(event.team_id);
+    const teamId = event.team_id;
+    if (!teamId) {
+      this.loading.set(false);
+      return;
+    }
+
     await this.screenLoad.run({
       fetch: async () => {
         const [profiles, canManage] = await Promise.all([
-          this.profilesRepo.list(currentTeamId),
+          this.profilesRepo.list(teamId),
           this.profilesRepo.canManage(eventId),
         ]);
         return { profiles, canManage };
