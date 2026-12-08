@@ -762,6 +762,18 @@ describe('InvitationSendPage', () => {
 
       expect(component.selectedBatch()).toBe(batch1.id);
     });
+
+    it('C2: sin mode (como lo deja el router en la ruta del envío) la primera carga buena elige la tanda más reciente', async () => {
+      fixture.componentRef.setInput('mode', undefined);
+      mockEventContext.batches.set([batch1, batch2]);
+      mockInvitationsRepo.list.mockResolvedValue(allBatchInvitations);
+
+      component.ionViewWillEnter();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(component.selectedBatch()).toBe(batch2.id);
+    });
   });
 
   describe('modo recordatorio', () => {

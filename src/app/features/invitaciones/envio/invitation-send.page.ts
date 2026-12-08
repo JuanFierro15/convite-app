@@ -535,8 +535,9 @@ export class InvitationSendPage implements ViewWillEnter {
   }
 
   private applyInitialBatchSelection(): void {
+    // La ruta del envío no trae `mode`: con el enlace de entradas del router llega `undefined`.
     if (
-      this.mode() === 'invitation' &&
+      this.mode() !== 'reminder' &&
       !this.eventContext.error() &&
       !this.batchFilterInitialized
     ) {
