@@ -604,9 +604,12 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       component.ionViewWillEnter();
       await settle();
       expect((fixture.nativeElement as HTMLElement).textContent).toContain('Baby Shower Neiva');
+      const tasksBefore = component.tasksSummaryText();
+      const photosBefore = component.photoCount();
 
+      // Contrato nuevo: una recarga fallida del mismo evento deja el evento, el rol y las
+      // tandas en el contexto y solo asigna el error.
       mockEventContext.load.mockImplementationOnce(async () => {
-        mockEventContext.event.set(null);
         mockEventContext.error.set('No pudimos cargar el evento.');
       });
 
@@ -617,6 +620,59 @@ describe('EventDashboardPage - Arrivals & Attendance', () => {
       const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
       expect(text).toContain('Baby Shower Neiva');
       expect(component.error()).toBeNull();
+      expect(component.tasksSummaryText()).toBe(tasksBefore);
+      expect(component.photoCount()).toBe(photosBefore);
+      expect(mockNotice.show).toHaveBeenCalledTimes(1);
+      expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
+    });
+
+    it('C10: una recarga forzada fallida por la vista conserva el panel y avisa una sola vez', async () => {
+      component.ionViewWillEnter();
+      await settle();
+      expect(component.counts()).toEqual(mockAttendance.rsvp);
+
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      await component.retryLoad();
+      await settle();
+
+      expect(component.event()?.id).toBe('event-123');
+      expect(component.counts()).toEqual(mockAttendance.rsvp);
+      expect(component.arrivals()).toEqual(mockAttendance.arrivals);
+      expect(mockNotice.show).toHaveBeenCalledTimes(1);
+      expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
+    });
+
+    it('C10: una primera carga fallida sin evento en el contexto muestra la pantalla de error, sin aviso', async () => {
+      mockEventContext.event.set(null);
+      mockEventContext.isOwner.set(false);
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      component.ionViewWillEnter();
+      await settle();
+
+      expect(mockNotice.show).not.toHaveBeenCalled();
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain(
+        'No pudimos cargar el evento.',
+      );
+    });
+
+    it('C10: si el contexto ya traía el evento, la primera carga fallida del panel lo muestra y avisa una sola vez', async () => {
+      // El contexto puede traer el evento de una visita anterior, aunque esta instancia del
+      // panel todavía no haya hecho una carga buena.
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set('No pudimos cargar el evento.');
+      });
+
+      component.ionViewWillEnter();
+      await settle();
+
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('Baby Shower Neiva');
+      expect(mockNotice.show).toHaveBeenCalledTimes(1);
       expect(mockNotice.show).toHaveBeenCalledWith('No pudimos cargar el evento.', 'danger');
     });
 

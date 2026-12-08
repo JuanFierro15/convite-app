@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { AlertController, IonInput, ModalController } from '@ionic/angular';
 import {
+  BATCH_GONE_MESSAGE,
   EventContextService,
   EventRow,
   InvitationBatchRow,
@@ -17,6 +18,7 @@ describe('InvitationFormComponent', () => {
   let mockEventContext: {
     event: ReturnType<typeof signal<EventRow | null>>;
     batches: ReturnType<typeof signal<InvitationBatchRow[]>>;
+    error: ReturnType<typeof signal<string | null>>;
     load: ReturnType<typeof vi.fn>;
   };
   let mockInvitationsRepo: {
@@ -56,6 +58,7 @@ describe('InvitationFormComponent', () => {
     mockEventContext = {
       event: signal(sampleEvent),
       batches: signal<InvitationBatchRow[]>([]),
+      error: signal<string | null>(null),
       load: vi.fn().mockResolvedValue(undefined),
     };
     mockInvitationsRepo = {
@@ -657,6 +660,52 @@ describe('InvitationFormComponent', () => {
       expect(mockEventContext.load).toHaveBeenCalledWith('event-1', { force: true });
       expect(component.form.controls.batch_id.value).toBe('batch-2');
       expect(component.saving()).toBe(false);
+    });
+
+    it('C11: si la recarga tras la tanda borrada falla, elige la primera tanda', async () => {
+      mockEventContext.batches.set([batchSecond, batchThird]);
+      fixture.detectChanges();
+      component.form.controls.group_name.setValue('Familia Cambio');
+      component.guestsArray.at(0).controls.full_name.setValue('Persona Cambio');
+      component.form.controls.batch_id.setValue('batch-3');
+
+      mockInvitationsRepo.save.mockRejectedValueOnce(new Error(BATCH_GONE_MESSAGE));
+      // Contrato nuevo: la recarga fallida conserva las tandas anteriores, incluida la borrada.
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set('No pudimos cargar la información. Inténtalo de nuevo.');
+      });
+
+      await component.save();
+
+      expect(mockEventContext.load).toHaveBeenCalledWith('event-1', { force: true });
+      expect(component.form.controls.batch_id.value).toBe('first');
+      expect(component.form.controls.batch_id.dirty).toBe(true);
+      expect(component.saving()).toBe(false);
+    });
+
+    it('C11: si la recarga tras la tanda borrada sale bien, elige la tanda más reciente de la lista nueva', async () => {
+      const batchFourth: InvitationBatchRow = {
+        id: 'batch-4',
+        event_id: 'event-1',
+        name: 'Cuarta tanda',
+        rsvp_deadline: '2026-11-27T23:59:59-05:00',
+        created_at: '2026-11-03T10:00:00-05:00',
+      };
+      mockEventContext.batches.set([batchSecond, batchThird]);
+      fixture.detectChanges();
+      component.form.controls.group_name.setValue('Familia Cambio');
+      component.guestsArray.at(0).controls.full_name.setValue('Persona Cambio');
+      component.form.controls.batch_id.setValue('batch-3');
+
+      mockInvitationsRepo.save.mockRejectedValueOnce(new Error(BATCH_GONE_MESSAGE));
+      mockEventContext.load.mockImplementationOnce(async () => {
+        mockEventContext.error.set(null);
+        mockEventContext.batches.set([batchSecond, batchFourth]);
+      });
+
+      await component.save();
+
+      expect(component.form.controls.batch_id.value).toBe('batch-4');
     });
 
     it('al editar una invitación con un batch_id inexistente muestra "Primera tanda" y no la mueve si no se toca el selector', async () => {
