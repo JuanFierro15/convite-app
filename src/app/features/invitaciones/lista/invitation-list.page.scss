@@ -12,7 +12,7 @@
 }
 
 // En la columna de 640 px los cinco filtros no caben con las mayúsculas y el relleno del estilo md.
-@media (min-width: 768px) {
+@media (min-width: 640px) {
   .filters-toolbar ion-segment-button {
     min-width: 0;
     --padding-start: 8px;
