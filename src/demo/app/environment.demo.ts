@@ -6,4 +6,5 @@ export const environment = {
   supabasePublishableKey: 'clave-de-mentira-de-la-demo',
   // Los enlaces de invitado abren esta misma demo, en la dirección donde esté publicada.
   guestBaseUrl: location.origin,
+  guestLinkNote: 'En la demo, este código solo abre en este navegador.',
 };

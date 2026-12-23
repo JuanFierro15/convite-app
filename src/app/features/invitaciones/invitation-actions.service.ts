@@ -1,6 +1,4 @@
 import { Injectable, inject } from '@angular/core';
-import { Capacitor } from '@capacitor/core';
-import { Share } from '@capacitor/share';
 import { AlertController } from '@ionic/angular';
 import {
   EventContextService,
@@ -13,8 +11,8 @@ import {
   reminderMessage,
   toInvitationKind,
   userMessage,
-  whatsappUrl,
 } from '../../core';
+import { MessageShareService } from './message-share.service';
 
 type ReminderEventFields = Pick<
   EventRow,
@@ -27,6 +25,7 @@ export class InvitationActionsService {
   private readonly invitationsRepository = inject(InvitationsRepository);
   private readonly alertController = inject(AlertController);
   private readonly notice = inject(NoticeService);
+  private readonly messageShare = inject(MessageShareService);
 
   whatsAppMessage(
     invitation: Pick<InvitationRow, 'group_name' | 'code' | 'kind' | 'batch_id'>,
@@ -108,56 +107,15 @@ export class InvitationActionsService {
     const notifyMarkFailure = options.notifyMarkFailure ?? true;
     const toastAnchor = options.toastAnchor;
 
-    const markSentLocal = async (): Promise<boolean> => {
-      const marked = await markFn();
-      if (!marked && notifyMarkFailure) {
-        await this.showToast(markFailureMessage, 'warning', toastAnchor);
-      }
-      return marked;
-    };
-
-    const url = whatsappUrl(phone, message);
-    if (url) {
-      window.open(url, '_blank');
-      const marked = await markSentLocal();
-      return { opened: true, marked };
+    if (!(await this.messageShare.deliver(phone, eventName, message, toastAnchor))) {
+      return { opened: false, marked: false };
     }
 
-    if (Capacitor.isNativePlatform()) {
-      try {
-        await Share.share({
-          title: eventName,
-          text: message,
-        });
-        const marked = await markSentLocal();
-        return { opened: true, marked };
-      } catch {
-        // El usuario puede cerrar la hoja de compartir sin elegir una app.
-        return { opened: false, marked: false };
-      }
+    const marked = await markFn();
+    if (!marked && notifyMarkFailure) {
+      await this.showToast(markFailureMessage, 'warning', toastAnchor);
     }
-
-    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-      try {
-        await navigator.share({
-          title: eventName,
-          text: message,
-        });
-        const marked = await markSentLocal();
-        return { opened: true, marked };
-      } catch {
-        // El navegador lanza AbortError si el usuario cancela el menú de compartir.
-        return { opened: false, marked: false };
-      }
-    }
-
-    try {
-      await navigator.clipboard.writeText(message);
-      await this.showToast('Copiamos el mensaje para que lo compartas.', 'primary', toastAnchor);
-    } catch (err) {
-      await this.showError(err, toastAnchor);
-    }
-    return { opened: false, marked: false };
+    return { opened: true, marked };
   }
 
   async markSent(invitationId: string): Promise<boolean> {

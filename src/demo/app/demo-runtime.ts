@@ -19,16 +19,44 @@ async function loadAsset(path: string): Promise<Blob> {
   return file;
 }
 
+/** Donde `ArrivalStoreService` guarda las listas de llegadas, con el prefijo que agrega Preferences. */
+const ARRIVALS_PREFIX = 'CapacitorStorage.convite.arrivals.';
+
+/** Sin esperas, a diferencia de `ArrivalStoreService.clearAll`: ninguna pantalla alcanza a leerlas. */
+function forgetArrivalLists(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(ARRIVALS_PREFIX)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Con el almacenamiento bloqueado tampoco hay listas guardadas.
+  }
+}
+
+function openServer(): DemoServer {
+  let planted = false;
+  const server = createDemoServer({
+    seed: (now) => {
+      planted = true;
+      return createDemoSeed(now);
+    },
+    storage: browserStorage,
+    now: () => new Date(),
+    loadAsset,
+    // El servidor ya deja la llamada en la consola.
+    onUnhandled: () => undefined,
+  });
+  // Si sembró al abrir, los datos son nuevos y las listas guardadas ya no les corresponden.
+  if (planted) {
+    forgetArrivalLists();
+  }
+  return server;
+}
+
 /** Único servidor simulado de la página. */
 export const DEMO_SERVER = new InjectionToken<DemoServer>('DEMO_SERVER', {
   providedIn: 'root',
-  factory: () =>
-    createDemoServer({
-      seed: createDemoSeed,
-      storage: browserStorage,
-      now: () => new Date(),
-      loadAsset,
-      // El servidor ya deja la llamada en la consola.
-      onUnhandled: () => undefined,
-    }),
+  factory: openServer,
 });

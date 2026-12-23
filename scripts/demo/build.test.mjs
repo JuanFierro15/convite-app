@@ -54,6 +54,10 @@ function demoTexts() {
     ...extract(seeds, /events: \[\s*\{[^}]*?\bname: '([^']+)'/g),
     ...extract(seeds, /venue_name: '([^']+)'/g),
     ...extract(['src/demo/web/index.html'], /<title>([^<]+)<\/title>/g),
+    ...extract(['src/demo/app/app.component.html'], /class="demo-strip__text">([^<]+)</g),
+    ...extract(['src/demo/app/login.page.html'], /^\s*(Entrar como organizador)$/gm),
+    ...extract(['src/demo/app/environment.demo.ts'], /guestLinkNote: '([^']+)'/g),
+    ...extract(['src/demo/app/message-share.service.ts'], /subHeader: `([^`$]+?) \$/g),
   ];
 }
 

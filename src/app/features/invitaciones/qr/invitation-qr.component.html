@@ -38,6 +38,9 @@
 
         <p class="qr-code-value">{{ formattedCode() }}</p>
         <p class="qr-link text-label">{{ guestUrl() }}</p>
+        @if (linkNote) {
+          <p class="qr-link-note text-body">{{ linkNote }}</p>
+        }
       </ion-card-content>
     </ion-card>
   </div>

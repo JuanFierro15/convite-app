@@ -1,0 +1,17 @@
+<section class="demo-strip" aria-label="Aviso de la demo">
+  <p class="demo-strip__text">Demo con datos ficticios. Se reinicia cada día.</p>
+  <div class="demo-strip__actions">
+    <button type="button" class="demo-strip__action" (click)="restart()">Reiniciar</button>
+    @if (guestView()) {
+      <a class="demo-strip__action" routerLink="/eventos">Ver como organizador</a>
+    } @else {
+      <a class="demo-strip__action" [href]="guestLink" target="_blank" rel="noopener">
+        Ver como invitado
+      </a>
+    }
+  </div>
+</section>
+<ion-app class="demo-app">
+  <app-connection-banner />
+  <ion-router-outlet></ion-router-outlet>
+</ion-app>
