@@ -1,0 +1,87 @@
+app-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.demo-strip {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--space-md);
+  padding: calc(var(--space-xs) + var(--safe-area-inset-top, env(safe-area-inset-top, 0px)))
+    calc(var(--space-md) + var(--ion-safe-area-right, 0px)) var(--space-xs)
+    calc(var(--space-md) + var(--ion-safe-area-left, 0px));
+  background: var(--ion-color-dark);
+  color: var(--ion-color-dark-contrast);
+  font-family: var(--ion-font-family);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.demo-strip__text {
+  margin: 0;
+}
+
+.demo-strip__actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-md);
+}
+
+.demo-strip__action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+
+  &:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+    border-radius: var(--radius-sm);
+  }
+}
+
+/* Ionic lo fija a toda la pantalla; aquí ocupa el alto que deja la franja. */
+ion-app.demo-app {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+
+  /* La franja ya deja libre la barra de estado. */
+  --safe-area-inset-top: 0px;
+  --ion-safe-area-top: 0px;
+}
+
+html.connection-banner-active ion-app.demo-app {
+  --ion-safe-area-top: var(--convite-banner-height, 0px);
+}
+
+/*
+ * Ionic ubica estas listas contando desde el borde de la pantalla, no desde `ion-app`:
+ * el alto de `ion-app` menos el de la pantalla es lo que hay que subirlas.
+ */
+ion-app.demo-app ion-popover {
+  --offset-y: calc(100% - 100dvh);
+}
+
+/* El máximo de Ionic también cuenta la pantalla completa y cortaría una alerta alta. */
+ion-app.demo-app ion-alert {
+  --max-height: min(100% - 48px, 560px);
+}
+
+.demo-message .alert-message {
+  white-space: pre-line;
+}

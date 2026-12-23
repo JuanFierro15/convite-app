@@ -25,6 +25,7 @@ import {
 } from '@ionic/angular';
 import { addIcons } from 'ionicons';
 import { closeOutline, shareSocialOutline } from 'ionicons/icons';
+import { environment } from '../../../../environments/environment';
 import {
   InvitationRow,
   InvitationsRepository,
@@ -70,6 +71,7 @@ export class InvitationQrComponent implements OnInit {
   readonly groupName = signal<string>('');
   readonly formattedCode = signal<string>('');
   readonly guestUrl = signal<string>('');
+  readonly linkNote = environment.guestLinkNote;
 
   constructor() {
     addIcons({ shareSocialOutline, closeOutline });

@@ -62,6 +62,11 @@
   word-break: break-all;
 }
 
+.qr-link-note {
+  margin: 0;
+  color: var(--ion-text-color);
+}
+
 .qr-footer-toolbar {
   padding: var(--space-sm) var(--space-md);
 }

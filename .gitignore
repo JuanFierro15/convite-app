@@ -88,3 +88,7 @@ Thumbs.db
 
 # Build de la prueba e2e
 /.e2e/
+
+# Build de la demo y de su prueba
+/www-demo
+/.demo-build

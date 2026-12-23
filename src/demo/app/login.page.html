@@ -1,0 +1,28 @@
+<ion-content>
+  <div class="entry">
+    <img class="entry__logo" src="{{ logoSrc }}" alt="" width="88" height="88" />
+    <h1 class="entry__title text-title">Convite</h1>
+    <p class="entry__summary text-body">
+      Organiza un evento familiar con sus invitaciones, regalos, gastos y tareas en un solo lugar.
+    </p>
+    <p class="entry__notice text-body">
+      Todos los datos son ficticios. Cada visitante tiene su propia copia: cambia lo que quieras.
+    </p>
+
+    @if (errorMessage(); as error) {
+      <p class="entry__error text-body" role="alert">{{ error }}</p>
+    }
+
+    <div class="entry__actions">
+      <ion-button expand="block" color="primary" [disabled]="entering()" (click)="enter()">
+        @if (entering()) {
+          <ion-spinner name="crescent" slot="start" aria-hidden="true"></ion-spinner>
+        }
+        Entrar como organizador
+      </ion-button>
+      <ion-button expand="block" fill="outline" color="primary" [routerLink]="guestLink">
+        Ver como invitado
+      </ion-button>
+    </div>
+  </div>
+</ion-content>

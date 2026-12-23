@@ -69,6 +69,65 @@
             "ci": {
               "progress": false
             },
+            "demo": {
+              "outputPath": {
+                "base": "www-demo",
+                "browser": ""
+              },
+              "index": "src/demo/web/index.html",
+              "optimization": {
+                "scripts": true,
+                "styles": {
+                  "minify": true,
+                  "inlineCritical": false
+                },
+                "fonts": true
+              },
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/demo/app/environment.demo.ts"
+                },
+                {
+                  "replace": "src/app/core/supabase/supabase.service.ts",
+                  "with": "src/demo/app/supabase.service.ts"
+                },
+                {
+                  "replace": "src/app/app.component.ts",
+                  "with": "src/demo/app/app.component.ts"
+                },
+                {
+                  "replace": "src/app/features/auth/login/login.page.ts",
+                  "with": "src/demo/app/login.page.ts"
+                },
+                {
+                  "replace": "src/app/features/invitaciones/message-share.service.ts",
+                  "with": "src/demo/app/message-share.service.ts"
+                }
+              ],
+              "assets": [
+                {
+                  "glob": "**/*",
+                  "input": "src/assets",
+                  "output": "assets"
+                },
+                {
+                  "glob": "**/*",
+                  "input": "src/web/video",
+                  "output": "assets/video"
+                },
+                {
+                  "glob": "_headers",
+                  "input": "src/demo/web",
+                  "output": "."
+                },
+                {
+                  "glob": "robots.txt",
+                  "input": "src/demo/web",
+                  "output": "."
+                }
+              ]
+            },
             "web": {
               "assets": [
                 {
@@ -114,6 +173,9 @@
             },
             "development": {
               "buildTarget": "app:build:development"
+            },
+            "demo": {
+              "buildTarget": "app:build:demo,development"
             },
             "web": {
               "buildTarget": "app:build:development,web"
