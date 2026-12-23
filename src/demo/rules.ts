@@ -360,6 +360,7 @@ export const RULES: { [T in WritableTable]: TableRules<DemoTables[T]> } = {
       ['expenses_description_length', (row) => between(charLength(btrim(row.description)), 1, 120)],
       ['expenses_note_length', (row) => row.note === null || charLength(row.note) <= 500],
     ],
+    // Falta expenses_task_id_key: save_task suelta antes los demás gastos de la tarea.
     unique: [['expenses_pkey', (row) => row.id]],
     references: [
       ['expenses_event_id_fkey', eventExists],

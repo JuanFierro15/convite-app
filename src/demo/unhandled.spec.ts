@@ -71,6 +71,10 @@ const UNHANDLED: Record<string, Call> = {
     method: 'DELETE',
     headers: { 'Content-Profile': 'private' },
   }),
+  'escritura en otro esquema que lee del público': rest(`gifts?${GIFT}`, {
+    method: 'DELETE',
+    headers: { 'Accept-Profile': 'public', 'Content-Profile': 'private' },
+  }),
   'otro formato de respuesta': rest(`tasks?select=*&${EVENT}`, { headers: { Accept: 'text/csv' } }),
   'conteo de filas': rest(`tasks?select=*&${EVENT}`, { headers: { Prefer: 'count=exact' } }),
   'cuerpo con una columna que no existe': rest(`gifts?${GIFT}&select=*`, {

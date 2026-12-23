@@ -71,7 +71,9 @@ function expectedPrefer(operation: Operation): string | null {
 }
 
 export function usesPublicSchema({ headers }: DemoRequest): boolean {
-  return (headers.get('accept-profile') ?? headers.get('content-profile') ?? 'public') === 'public';
+  return ['accept-profile', 'content-profile'].every(
+    (name) => (headers.get(name) ?? 'public') === 'public',
+  );
 }
 
 /** Reconoce la petición completa o la rechaza; lo que no se entiende nunca se ignora. */
