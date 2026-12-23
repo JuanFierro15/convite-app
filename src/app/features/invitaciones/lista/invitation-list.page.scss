@@ -1,5 +1,6 @@
 .filters-toolbar {
-  padding-inline: var(--space-sm);
+  // El fondo va a todo el ancho; los filtros se alinean con la columna de 640 px.
+  padding-inline: max(var(--space-sm), calc((100% - 640px) / 2 + var(--space-sm)));
   padding-bottom: var(--space-xs);
 
   ion-searchbar {
@@ -7,6 +8,17 @@
     padding-bottom: var(--space-xs);
     --border-radius: var(--radius-md);
     --box-shadow: var(--shadow-card);
+  }
+}
+
+// En la columna de 640 px los cinco filtros no caben con las mayúsculas y el relleno del estilo md.
+@media (min-width: 640px) {
+  .filters-toolbar ion-segment-button {
+    min-width: 0;
+    --padding-start: 8px;
+    --padding-end: 8px;
+    text-transform: none;
+    letter-spacing: normal;
   }
 }
 
@@ -28,6 +40,8 @@
 }
 
 .list-container {
+  max-width: 640px;
+  margin: 0 auto;
   padding: var(--space-sm) var(--space-md);
 }
 

@@ -6,6 +6,8 @@
 }
 
 .detail-container {
+  max-width: 640px;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-lg);
@@ -124,6 +126,9 @@ ion-card-content {
 }
 
 .detail-footer-actions {
+  // El toolbar ya pone el margen lateral que en la columna va por dentro de los 640 px.
+  max-width: calc(640px - 2 * var(--space-md));
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
