@@ -26,7 +26,7 @@
       <ion-grid class="photos-grid ion-no-padding">
         <ion-row>
           @for (skel of skeletonItems; track skel) {
-            <ion-col size="6" size-md="4" size-lg="3" size-xl="2">
+            <ion-col size="6" size-md="4" size-lg="3">
               <div class="photo-tile skeleton-tile">
                 <ion-skeleton-text animated class="photo-skeleton"></ion-skeleton-text>
               </div>
@@ -51,7 +51,7 @@
       <ion-grid class="photos-grid ion-no-padding">
         <ion-row>
           @for (upload of uploads(); track upload.id) {
-            <ion-col size="6" size-md="4" size-lg="3" size-xl="2">
+            <ion-col size="6" size-md="4" size-lg="3">
               <div class="photo-tile upload-tile">
                 @if (upload.previewUrl) {
                   <img [src]="upload.previewUrl" alt="Vista previa" class="photo-img" />
@@ -91,7 +91,7 @@
           }
 
           @for (photo of visiblePhotos(); track photo.id; let i = $index) {
-            <ion-col size="6" size-md="4" size-lg="3" size-xl="2">
+            <ion-col size="6" size-md="4" size-lg="3">
               <button
                 type="button"
                 class="photo-tile-btn"
