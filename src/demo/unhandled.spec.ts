@@ -258,9 +258,6 @@ describe('Llamadas no previstas', () => {
     it(name, () => expectUnhandled(call));
   }
 
-  it('RPC que sí existe (cambia cuando el bloque d1r agregue las RPC)', () =>
-    expectUnhandled(rest('rpc/get_invitation', { method: 'POST', body: { p_code: 'AAAAAAAAA2' } })));
-
   it('cuerpo que no es JSON', async () => {
     const response = await setup.server.fetch(`${DEMO_ORIGIN}/rest/v1/gifts?${GIFT}&select=*`, {
       method: 'PATCH',

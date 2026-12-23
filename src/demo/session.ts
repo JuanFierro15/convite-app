@@ -1,5 +1,5 @@
 import { UnexpectedRequest } from './errors';
-import { DEMO_CREDENTIALS, DEMO_USER_ID } from './identity';
+import { DEMO_CREDENTIALS, DEMO_USER_ID, DEMO_USER_NAME } from './identity';
 import { DemoRequest, emptyResponse, isRecord, jsonResponse, readJson } from './request';
 
 const SESSION_SECONDS = 3600;
@@ -31,7 +31,7 @@ const DEMO_USER = {
   created_at: USER_CREATED_AT,
   updated_at: USER_CREATED_AT,
   app_metadata: { provider: 'email' },
-  user_metadata: { display_name: 'Organizador Ejemplo' },
+  user_metadata: { display_name: DEMO_USER_NAME },
 };
 
 function authError(status: number, code: string, message: string): Response {
@@ -76,8 +76,12 @@ function refresh(request: DemoRequest): Response {
       );
 }
 
+export function hasSession(request: DemoRequest): boolean {
+  return request.headers.get('authorization') === `Bearer ${ACCESS_TOKEN}`;
+}
+
 function currentUser(request: DemoRequest): Response {
-  return request.headers.get('authorization') === `Bearer ${ACCESS_TOKEN}`
+  return hasSession(request)
     ? jsonResponse(200, DEMO_USER)
     : authError(403, 'bad_jwt', 'invalid JWT');
 }

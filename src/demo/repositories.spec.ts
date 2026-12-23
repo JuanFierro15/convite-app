@@ -29,7 +29,7 @@ import {
 
 const NEW_ID = '00000000-0000-4000-8099-000000000001';
 
-type Reason = 'privado' | 'sin acceso a datos' | 'usa RPC' | 'no existe en la web';
+type Reason = 'privado' | 'sin acceso a datos' | 'no existe en la web';
 
 /** Todas las clases de src/app que usan supabase.client. */
 const CLASSES: Record<string, Type<unknown>> = {
@@ -50,9 +50,8 @@ const CLASSES: Record<string, Type<unknown>> = {
   TeamProfilesRepository,
 };
 
-/** Métodos sin prueba aquí. Las RPC las atiende el bloque d1r. */
+/** Métodos sin prueba aquí. */
 const EXCEPTIONS: Record<string, Reason> = {
-  'ArrivalsRepository.record': 'usa RPC',
   'AuthService.lastKnownUser': 'sin acceso a datos',
   'AuthService.saveLastUser': 'privado',
   'EventContextService.applyEmpty': 'privado',
@@ -61,26 +60,15 @@ const EXCEPTIONS: Record<string, Reason> = {
   'EventContextService.runLoad': 'privado',
   'EventContextService.setBatches': 'sin acceso a datos',
   'EventContextService.waitForReplacement': 'privado',
-  'GuestApiService.getGifts': 'usa RPC',
-  'GuestApiService.getInvitation': 'usa RPC',
   'GuestApiService.normalizeGiftsResponse': 'privado',
-  'GuestApiService.releaseGift': 'usa RPC',
-  'GuestApiService.reserveGift': 'usa RPC',
-  'GuestApiService.setRsvp': 'usa RPC',
   'InvitationsRepository.clearSentTimestamp': 'privado',
   'InvitationsRepository.guestLink': 'sin acceso a datos',
   'InvitationsRepository.markSentTimestamp': 'privado',
-  'InvitationsRepository.save': 'usa RPC',
   'PhotosRepository.insert': 'no existe en la web',
   'PhotosRepository.untypedClient': 'privado',
   // Solo abre un canal de avisos: la demo usa onChange en su lugar.
   'RealtimeService.watch': 'sin acceso a datos',
-  'RsvpLogRepository.list': 'usa RPC',
   'SupabasePhotoStorageTransport.upload': 'no existe en la web',
-  'TasksRepository.remove': 'usa RPC',
-  'TasksRepository.save': 'usa RPC',
-  'TasksRepository.setDone': 'usa RPC',
-  'TeamProfilesRepository.canManage': 'usa RPC',
 };
 
 /** Lo que se usa de node:fs. Los tipos de Node no están en el tsconfig de las pruebas. */
@@ -180,6 +168,28 @@ const CASES: Record<string, () => Promise<void>> = {
         ],
       },
     ]);
+  },
+
+  'ArrivalsRepository.record': async () => {
+    const results = await inject(ArrivalsRepository).record(IDS.event, [
+      { guest_id: IDS.guest.pending, arrived_at: '2026-12-23T01:30:00.000Z' },
+      { guest_id: IDS.guest.arrived, arrived_at: '2026-12-23T01:31:00.000Z' },
+    ]);
+    expect(results).toEqual([
+      {
+        guest_id: IDS.guest.pending,
+        status: 'recorded',
+        arrived_at: '2026-12-23T01:30:00+00:00',
+        arrived_by: DEMO_USER_ID,
+      },
+      {
+        guest_id: IDS.guest.arrived,
+        status: 'already_arrived',
+        arrived_at: '2026-12-22T02:00:00+00:00',
+        arrived_by: IDS.helper,
+      },
+    ]);
+    expect(find(saved().guests, IDS.guest.pending)?.arrived_at).toBe('2026-12-23T01:30:00+00:00');
   },
 
   'ArrivalsRepository.undo': async () => {
@@ -553,6 +563,113 @@ const CASES: Record<string, () => Promise<void>> = {
     await expect(repository.addSuggested(IDS.event)).resolves.toBe(0);
   },
 
+  'GuestApiService.getInvitation': async () => {
+    const service = inject(GuestApiService);
+    await expect(service.getInvitation('AAAAAAAAA2')).resolves.toEqual({
+      invitation: {
+        id: IDS.invitation.group,
+        group_name: 'Familia Ejemplo',
+        code: 'AAAAAAAAA2',
+        kind: 'group',
+      },
+      event: {
+        name: 'Baby shower de ejemplo',
+        theme_id: 'honey-bee',
+        event_type: 'baby_shower',
+        honoree_name: null,
+        starts_at: '2027-01-22T02:00:00+00:00',
+        venue_name: 'Salón de ejemplo',
+        venue_address: 'Calle 1 # 2-3',
+        city: 'Neiva',
+        map_url: null,
+        welcome_message: null,
+        rsvp_deadline: '2027-01-12T02:00:00+00:00',
+      },
+      guests: [
+        { id: IDS.guest.pending, full_name: 'Invitado Uno', rsvp: 'pending' },
+        { id: IDS.guest.arrived, full_name: 'Invitado Dos', rsvp: 'accepted' },
+      ],
+      can_respond: true,
+      gifts_open: true,
+    });
+    await expect(service.getInvitation('ZZZZZZZZZ2')).resolves.toBeNull();
+  },
+
+  'GuestApiService.setRsvp': async () => {
+    const answer = await inject(GuestApiService).setRsvp('AAAAAAAAA2', IDS.guest.pending, 'accepted');
+    expect(answer.guests.map((guest) => guest.rsvp)).toEqual(['accepted', 'accepted']);
+    expect(find(saved().guests, IDS.guest.pending)?.rsvp).toBe('accepted');
+  },
+
+  'GuestApiService.getGifts': async () => {
+    const gifts = await inject(GuestApiService).getGifts('BBBBBBBBB2');
+    const base = { description: null, category: null };
+    expect(gifts).toEqual([
+      {
+        ...base,
+        id: IDS.gift.repeatable,
+        name: 'Regalo Repetible',
+        kind: 'repeatable',
+        max_reservations: 3,
+        reserved_by_me: true,
+        taken: false,
+        remaining: 1,
+        full: false,
+      },
+      {
+        ...base,
+        id: IDS.gift.free,
+        name: 'Regalo Abierto',
+        kind: 'free',
+        max_reservations: null,
+        reserved_by_me: false,
+        taken: false,
+        remaining: null,
+        full: false,
+      },
+      {
+        ...base,
+        id: IDS.gift.unique,
+        name: 'Regalo Único',
+        kind: 'unique',
+        max_reservations: null,
+        reserved_by_me: false,
+        taken: true,
+        remaining: null,
+        full: false,
+      },
+      {
+        ...base,
+        id: IDS.gift.suggestion,
+        name: 'Regalo Sugerido',
+        kind: 'suggestion',
+        max_reservations: null,
+        reserved_by_me: false,
+        taken: false,
+        remaining: null,
+        full: false,
+      },
+    ]);
+  },
+
+  'GuestApiService.reserveGift': async () => {
+    const gifts = await inject(GuestApiService).reserveGift('BBBBBBBBB2', IDS.gift.free);
+    expect(gifts.filter((gift) => gift.reserved_by_me).map((gift) => gift.id)).toEqual([
+      IDS.gift.repeatable,
+      IDS.gift.free,
+    ]);
+    expect(saved().gift_reservations).toHaveLength(4);
+  },
+
+  'GuestApiService.releaseGift': async () => {
+    const gifts = await inject(GuestApiService).releaseGift('BBBBBBBBB2', IDS.gift.repeatable);
+    expect(gifts.some((gift) => gift.reserved_by_me)).toBe(false);
+    expect(saved().gift_reservations.map((row) => row.id)).toEqual([
+      IDS.reservation.unique,
+      IDS.reservation.repeatableGroup,
+    ]);
+  },
+
   'InvitationBatchesRepository.list': async () => {
     const rows = await inject(InvitationBatchesRepository).list(IDS.event);
     expect(rows.map((row) => row.id)).toEqual([IDS.batch.used, IDS.batch.empty]);
@@ -600,6 +717,48 @@ const CASES: Record<string, () => Promise<void>> = {
     expect(row).toMatchObject({ code: 'BBBBBBBBB2', phone: '+573000000002' });
     expect(row?.guests.map((guest) => guest.id)).toEqual([IDS.guest.declined]);
     await expect(repository.get(NEW_ID)).resolves.toBeNull();
+  },
+
+  'InvitationsRepository.save': async () => {
+    const guestId = '00000000-0000-4000-8099-000000000002';
+    const row = await inject(InvitationsRepository).save(IDS.event, NEW_ID, {
+      kind: 'group',
+      group_name: ' Familia Nueva ',
+      phone: '300 000 0003',
+      guests: [{ id: guestId, full_name: ' Persona Nueva ' }],
+      batch_id: IDS.batch.empty,
+    });
+    const { code, ...others } = row;
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
+    expect(others).toEqual({
+      id: NEW_ID,
+      event_id: IDS.event,
+      batch_id: IDS.batch.empty,
+      group_name: 'Familia Nueva',
+      kind: 'group',
+      phone: '+573000000003',
+      whatsapp_sent_at: null,
+      reminder_sent_at: null,
+      created_at: NOW_TEXT,
+      updated_at: NOW_TEXT,
+      guests: [
+        {
+          id: guestId,
+          invitation_id: NEW_ID,
+          event_id: IDS.event,
+          full_name: 'Persona Nueva',
+          rsvp: 'pending',
+          rsvp_updated_at: null,
+          sort_order: 0,
+          arrived_at: null,
+          arrived_by: null,
+          created_at: NOW_TEXT,
+        },
+      ],
+    });
+    const { guests, ...invitation } = row;
+    expect(find(saved().invitations, NEW_ID)).toEqual(invitation);
+    expect(find(saved().guests, guestId)).toEqual(guests[0]);
   },
 
   'InvitationsRepository.findPhoneInEvent': async () => {
@@ -700,6 +859,41 @@ const CASES: Record<string, () => Promise<void>> = {
     );
   },
 
+  'RsvpLogRepository.list': async () => {
+    const page = await inject(RsvpLogRepository).list(IDS.event, { limit: 10, offset: 0 });
+    expect(page).toEqual({
+      total: 2,
+      items: [
+        {
+          id: IDS.log.declined,
+          invitation_id: IDS.invitation.individual,
+          guest_id: IDS.guest.declined,
+          guest_name: 'Persona Ejemplo',
+          group_name: 'Persona Ejemplo',
+          invitation_kind: 'individual',
+          previous_rsvp: 'pending',
+          rsvp: 'declined',
+          source: 'guest',
+          actor_name: null,
+          created_at: '2026-12-19T02:00:00+00:00',
+        },
+        {
+          id: IDS.log.arrived,
+          invitation_id: IDS.invitation.group,
+          guest_id: IDS.guest.arrived,
+          guest_name: 'Invitado Dos',
+          group_name: 'Familia Ejemplo',
+          invitation_kind: 'group',
+          previous_rsvp: 'pending',
+          rsvp: 'accepted',
+          source: 'guest',
+          actor_name: null,
+          created_at: '2026-12-18T02:00:00+00:00',
+        },
+      ],
+    });
+  },
+
   'SupabasePhotoStorageTransport.download': async () => {
     const path = `${IDS.event}/${IDS.photo.newer}_thumb.jpg`;
     const file = await inject(SupabasePhotoStorageTransport).download(path);
@@ -719,6 +913,55 @@ const CASES: Record<string, () => Promise<void>> = {
     const rows = await inject(TasksRepository).list(IDS.event);
     expect(rows.map((row) => row.title)).toEqual(['Comprar los globos', 'Reservar el salón']);
     await expect(inject(TasksRepository).list(IDS.otherEvent)).resolves.toEqual([]);
+  },
+
+  'TasksRepository.save': async () => {
+    const row = await inject(TasksRepository).save(
+      NEW_ID,
+      IDS.event,
+      {
+        title: ' Comprar flores ',
+        note: ' Blancas ',
+        assignee_profile_id: IDS.profile.payer,
+        due_date: '2027-01-05',
+      },
+      { action: 'keep' },
+    );
+    expect(row).toEqual({
+      id: NEW_ID,
+      event_id: IDS.event,
+      title: 'Comprar flores',
+      note: 'Blancas',
+      assignee_profile_id: IDS.profile.payer,
+      due_date: '2027-01-05',
+      done_at: null,
+      done_by: null,
+      created_at: NOW_TEXT,
+      updated_at: NOW_TEXT,
+    });
+    expect(find(saved().tasks, NEW_ID)).toEqual(row);
+  },
+
+  'TasksRepository.setDone': async () => {
+    await expect(inject(TasksRepository).setDone(IDS.task.withExpense, true)).resolves.toEqual({
+      id: IDS.task.withExpense,
+      done_at: NOW_TEXT,
+      done_by: DEMO_USER_ID,
+    });
+    expect(find(saved().tasks, IDS.task.withExpense)?.done_at).toBe(NOW_TEXT);
+  },
+
+  'TasksRepository.remove': async () => {
+    await expect(inject(TasksRepository).remove(IDS.task.done, true)).resolves.toEqual({
+      deleted_expense: false,
+    });
+    expect(saved().tasks.map((row) => row.id)).toEqual([IDS.task.withExpense]);
+  },
+
+  'TeamProfilesRepository.canManage': async () => {
+    const repository = inject(TeamProfilesRepository);
+    await expect(repository.canManage(IDS.otherEvent)).resolves.toBe(true);
+    await expect(repository.canManage(NEW_ID)).resolves.toBe(false);
   },
 
   'TeamProfilesRepository.list': async () => {

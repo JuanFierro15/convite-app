@@ -1,7 +1,9 @@
 import { DbError, UnexpectedRequest } from './errors';
 import { downloadPhoto, parsePhotoNames, removePhotos } from './photos';
+import { DEMO_USER_ID } from './identity';
 import { DemoRequest, jsonResponse, parseRequest } from './request';
 import { parseRestCall, runRestCall } from './rest';
+import { parseRpcCall } from './rpc';
 import { handleAuth } from './session';
 import type { DemoChange, DemoState } from './state';
 import { DemoStorage, createStore } from './store';
@@ -27,6 +29,7 @@ export interface DemoServer {
 }
 
 const REST_PATH = '/rest/v1/';
+const RPC_PATH = `${REST_PATH}rpc/`;
 const AUTH_PATH = '/auth/v1/';
 const BUCKET_PATH = '/storage/v1/object/event-photos';
 
@@ -49,16 +52,18 @@ export function createDemoServer(options: DemoServerOptions): DemoServer {
     }
   };
 
-  const begin = (state: DemoState): Transaction => ({
+  const begin = (state: DemoState, userId: string | null = DEMO_USER_ID): Transaction => ({
     state,
     now: options.now(),
     changes: [],
+    userId,
+    rsvpSource: 'team',
   });
 
   // Lee, aplica y guarda sin ningún await en medio: así dos pestañas no se pisan.
-  const transact = (work: (tx: Transaction) => Response): Response => {
+  const transact = (work: (tx: Transaction) => Response, userId?: string | null): Response => {
     const copy = store.read();
-    const tx = begin(copy.state);
+    const tx = begin(copy.state, userId);
     const response = work(tx);
     store.write(copy);
     announce(tx.changes);
@@ -73,8 +78,11 @@ export function createDemoServer(options: DemoServerOptions): DemoServer {
     if (path.startsWith(AUTH_PATH)) {
       return handleAuth(request, path.slice(AUTH_PATH.length));
     }
+    if (path.startsWith(RPC_PATH)) {
+      const { readOnly, run, userId } = parseRpcCall(request, path.slice(RPC_PATH.length));
+      return readOnly ? run(begin(store.read().state, userId)) : transact(run, userId);
+    }
     if (path.startsWith(REST_PATH)) {
-      // Las RPC (`rpc/<nombre>`) se conectan aquí, antes de buscar la tabla.
       const call = parseRestCall(request, path.slice(REST_PATH.length));
       return call.operation.method === 'GET'
         ? runRestCall(begin(store.read().state), call)

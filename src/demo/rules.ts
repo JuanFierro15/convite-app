@@ -5,10 +5,10 @@ import type { DemoState, DemoTables, TableName } from './state';
 import { Transaction, addRow } from './transaction';
 import { instant, toTimestamp } from './values';
 
-/** Tablas que la app escribe sin RPC. */
+/** Tablas con reglas propias. Las demás solo reciben filas de un efecto o de una RPC que ya validó. */
 export type WritableTable = Exclude<
   TableName,
-  'event_members' | 'gift_reservations' | 'rsvp_log' | 'tasks' | 'event_photos'
+  'event_members' | 'gift_reservations' | 'rsvp_log' | 'event_photos'
 >;
 
 export interface TableRules<Row> {
@@ -31,7 +31,7 @@ function charLength(text: string): number {
 }
 
 /** btrim quita solo espacios; trim quitaría también tabulaciones y saltos de línea. */
-function btrim(text: string): string {
+export function btrim(text: string): string {
   let start = 0;
   let end = text.length;
   while (text[start] === ' ') {
@@ -86,6 +86,21 @@ function checkBatchDeadline(tx: Transaction, row: DemoTables['invitation_batches
   if (event && instant(row.rsvp_deadline) > instant(event.starts_at)) {
     throw raised('batch_deadline_after_start');
   }
+}
+
+/** private.invitations_check_batch. Una tanda borrada pasa: la rechaza la llave foránea. */
+function checkInvitationBatch(tx: Transaction, row: DemoTables['invitations']): void {
+  const batch = tx.state.invitation_batches.find((item) => item.id === row.batch_id);
+  if (batch && batch.event_id !== row.event_id) {
+    throw raised('batch_not_in_event');
+  }
+}
+
+/** private.generate_invitation_code: 256 es múltiplo de 32, así que ninguna letra sale más. */
+function newInvitationCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
 }
 
 function newId(): string {
@@ -185,18 +200,48 @@ export const RULES: { [T in WritableTable]: TableRules<DemoTables[T]> } = {
     references: [['invitation_batches_event_id_fkey', eventExists]],
   },
 
-  // Hoy la app solo actualiza las marcas de envío; crear invitaciones pasa por save_invitation.
+  // save_invitation ya valida el tipo, y el código nace con su formato y nunca se cambia.
   invitations: {
+    defaults: (tx) => ({
+      batch_id: null,
+      code: newInvitationCode(),
+      whatsapp_sent_at: null,
+      reminder_sent_at: null,
+      created_at: toTimestamp(tx.now),
+      updated_at: toTimestamp(tx.now),
+    }),
+    beforeInsert: checkInvitationBatch,
     beforeUpdate: (tx, row) => {
+      checkInvitationBatch(tx, row);
       row.updated_at = toTimestamp(tx.now);
     },
-    checks: [],
-    unique: [],
-    references: [],
+    checks: [
+      ['invitations_group_name_length', (row) => between(charLength(row.group_name), 1, 120)],
+      [
+        'invitations_phone_format',
+        (row) => row.phone === null || /^\+573[0-9]{9}$/.test(row.phone),
+      ],
+    ],
+    unique: [['invitations_code_key', (row) => row.code]],
+    references: [
+      ['invitations_event_id_fkey', eventExists],
+      [
+        'invitations_batch_id_fkey',
+        (state, row) =>
+          row.batch_id === null ||
+          state.invitation_batches.some((batch) => batch.id === row.batch_id),
+      ],
+    ],
   },
 
-  // Igual que invitations: las personas se crean con save_invitation.
   guests: {
+    defaults: (tx) => ({
+      rsvp: 'pending',
+      rsvp_updated_at: null,
+      arrived_at: null,
+      arrived_by: null,
+      created_at: toTimestamp(tx.now),
+    }),
     // private.guests_before_write
     beforeUpdate: (tx, row, old) => {
       if (row.rsvp !== old.rsvp) {
@@ -210,8 +255,12 @@ export const RULES: { [T in WritableTable]: TableRules<DemoTables[T]> } = {
         row.arrived_at = old.arrived_at;
       }
     },
-    checks: [['guests_rsvp_valid', (row) => ['pending', 'accepted', 'declined'].includes(row.rsvp)]],
+    checks: [
+      ['guests_full_name_length', (row) => between(charLength(row.full_name), 1, 120)],
+      ['guests_rsvp_valid', (row) => ['pending', 'accepted', 'declined'].includes(row.rsvp)],
+    ],
     unique: [],
+    // save_invitation solo crea personas en la invitación que acaba de guardar.
     references: [],
     // private.guests_log_rsvp
     afterUpdate: (tx, row, old) => {
@@ -225,8 +274,8 @@ export const RULES: { [T in WritableTable]: TableRules<DemoTables[T]> } = {
         guest_id: row.id,
         previous_rsvp: old.rsvp,
         rsvp: row.rsvp,
-        source: 'team',
-        actor_id: DEMO_USER_ID,
+        source: tx.rsvpSource,
+        actor_id: tx.userId,
         created_at: toTimestamp(tx.now),
       });
     },
@@ -321,7 +370,43 @@ export const RULES: { [T in WritableTable]: TableRules<DemoTables[T]> } = {
             (category) => category.id === row.category_id && category.event_id === row.event_id,
           ),
       ],
+      [
+        'expenses_task_same_event',
+        (state, row) =>
+          row.task_id === null ||
+          state.tasks.some((task) => task.id === row.task_id && task.event_id === row.event_id),
+      ],
     ],
+  },
+
+  tasks: {
+    defaults: (tx) => ({
+      done_at: null,
+      done_by: null,
+      created_at: toTimestamp(tx.now),
+      updated_at: toTimestamp(tx.now),
+    }),
+    // private.tasks_check_assignee
+    beforeInsert: (tx, row) => {
+      if (row.assignee_profile_id !== null) {
+        assertProfileUsable(tx.state, row.assignee_profile_id, row.event_id);
+      }
+    },
+    // Una tarea que ya tenía un perfil luego archivado se puede seguir editando.
+    beforeUpdate: (tx, row, old) => {
+      if (row.assignee_profile_id !== null && row.assignee_profile_id !== old.assignee_profile_id) {
+        assertProfileUsable(tx.state, row.assignee_profile_id, row.event_id);
+      }
+      row.updated_at = toTimestamp(tx.now);
+    },
+    checks: [
+      ['tasks_note_length', (row) => row.note === null || charLength(row.note) <= 500],
+      ['tasks_title_length', (row) => between(charLength(btrim(row.title)), 1, 120)],
+    ],
+    // save_task actualiza la tarea si su id ya existe.
+    unique: [],
+    // El disparador ya comprobó el perfil.
+    references: [['tasks_event_id_fkey', eventExists]],
   },
 
   expense_payments: {
@@ -356,8 +441,10 @@ type Dependent = {
   [T in TableName]: {
     table: T;
     column: keyof DemoTables[T] & string;
-    /** Llave que impide el borrado. Sin ella, las filas se borran en cascada. */
+    /** Llave que impide el borrado. Sin ella ni `setNull`, las filas se borran en cascada. */
     restrictedBy?: string;
+    /** Las filas quedan, con la columna en nulo. */
+    setNull?: boolean;
   };
 }[TableName];
 
@@ -371,6 +458,7 @@ export const DEPENDENTS: Partial<Record<TableName, readonly Dependent[]>> = {
   guests: [{ table: 'rsvp_log', column: 'guest_id' }],
   gifts: [{ table: 'gift_reservations', column: 'gift_id' }],
   expenses: [{ table: 'expense_payments', column: 'expense_id' }],
+  tasks: [{ table: 'expenses', column: 'task_id', setNull: true }],
   expense_categories: [
     { table: 'expenses', column: 'category_id', restrictedBy: 'expenses_category_same_event' },
   ],

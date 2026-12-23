@@ -5,6 +5,10 @@ export interface Transaction {
   readonly state: DemoState;
   readonly now: Date;
   readonly changes: DemoChange[];
+  /** Quien hace el cambio, como `auth.uid()`: nulo si responde un invitado sin sesión. */
+  readonly userId: string | null;
+  /** Como `convite.rsvp_source`: `set_rsvp` lo marca antes de cambiar la respuesta. */
+  rsvpSource: 'team' | 'guest';
 }
 
 type RowKeys = Record<'id' | 'user_id', string> & { event_id?: string };

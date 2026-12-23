@@ -70,6 +70,10 @@ function expectedPrefer(operation: Operation): string | null {
   return operation.select ? 'return=representation' : null;
 }
 
+export function usesPublicSchema({ headers }: DemoRequest): boolean {
+  return (headers.get('accept-profile') ?? headers.get('content-profile') ?? 'public') === 'public';
+}
+
 /** Reconoce la petición completa o la rechaza; lo que no se entiende nunca se ignora. */
 export function parseRestCall(request: DemoRequest, table: string): RestCall {
   const entries = [...new URLSearchParams(request.query)];
@@ -107,11 +111,9 @@ export function parseRestCall(request: DemoRequest, table: string): RestCall {
     onConflict,
   });
   const accept = request.headers.get('accept');
-  const profile =
-    request.headers.get('accept-profile') ?? request.headers.get('content-profile') ?? 'public';
   if (
     !operation ||
-    profile !== 'public' ||
+    !usesPublicSchema(request) ||
     request.headers.get('prefer') !== expectedPrefer(operation) ||
     (accept !== SINGLE_ACCEPT && accept !== null)
   ) {
@@ -146,7 +148,7 @@ function compareValues(table: TableName, column: string, a: unknown, b: unknown)
   }
 }
 
-function sortRows<T extends TableName>(
+export function sortRows<T extends TableName>(
   table: T,
   rows: DemoTables[T][],
   order: string,
