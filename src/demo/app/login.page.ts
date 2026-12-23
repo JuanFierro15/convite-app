@@ -48,7 +48,9 @@ export class LoginPage implements ViewWillEnter {
       await this.openEvents();
     } catch (err) {
       this.errorMessage.set(
-        err instanceof Error ? err.message : 'No pudimos entrar. Inténtalo de nuevo.',
+        err instanceof Error && err.message
+          ? err.message
+          : 'No pudimos entrar. Inténtalo de nuevo.',
       );
     } finally {
       this.entering.set(false);

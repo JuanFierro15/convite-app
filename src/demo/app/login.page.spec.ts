@@ -114,9 +114,12 @@ describe('Entrada de la demo', () => {
     expect(errorText()).toBeNull();
   });
 
-  it('una falla sin mensaje también se dice', async () => {
+  it.each([
+    ['que no es un error', 'sin detalle'],
+    ['con el mensaje vacío', new Error('')],
+  ])('una falla %s también se dice', async (_, reason) => {
     await openPage();
-    vi.spyOn(auth, 'signIn').mockRejectedValue('sin detalle');
+    vi.spyOn(auth, 'signIn').mockRejectedValue(reason);
     button('Entrar como organizador').click();
     await vi.waitFor(() => expect(errorText()).toBe('No pudimos entrar. Inténtalo de nuevo.'));
   });
